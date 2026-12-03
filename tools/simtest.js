@@ -1,58 +1,64 @@
-// Headless balance check: a simple greedy bot plays many runs.
-// Usage: node tools/simtest.js [runs]
+// Headless balance check: a simple bot plays many runs.
+// Usage: node tools/simtest.js [runs] [verbose-seed]
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), { filename: f });
 const GP = globalThis.GP;
 
-function bot(g, smart) {
-  // Every few seconds: put idle people where they can work, rest tired villagers.
-  for (const c of g.chars) {
-    const T = GP.TYPES[c.type];
-    if (T.faction === 'villagers' && c.at && c.vice > 80 && smart) { g.assign(c.id, null); continue; }
-    if (T.faction === 'villagers' && !c.at && c.vice > 30 && smart) continue;
-    if (c.at) {
-      const s = g.status(c.at);
-      if (s !== 'done' && g.canWork(c, g.stations[c.at])) continue;
-      g.assign(c.id, null);
+function freeCell(g) {
+  const cells = [];
+  for (let r = 0; r < GP.GRID.rows; r++) for (let c = 0; c < GP.GRID.cols; c++) if (g.cellFree(c, r)) cells.push([c, r, Math.hypot(c - GP.CAMPFIRE.col, r - GP.CAMPFIRE.row)]);
+  cells.sort((a, b) => a[2] - b[2]);
+  return cells[0];
+}
+
+function bot(g) {
+  const count = (k) => g.buildings.filter((b) => b.key === k).length;
+  const pop = g.population();
+  const try_ = (k) => { const c = freeCell(g); if (c && !g.canPlace(k, c[0], c[1])) { g.place(k, c[0], c[1]); return true; } return false; };
+  const building = g.buildings.some((b) => !b.built);
+  if (!count('woodcutter')) return try_('woodcutter');
+  if (!count('field')) return try_('field');
+  if (building && g.buildings.filter((b) => !b.built).length >= 2) return;
+  if (g.freeBeds() < 2 && count('hut') < 14) { if (try_('hut')) return; }
+  if (count('field') < Math.ceil(pop / 4) && try_('field')) return;
+  if (count('woodcutter') < Math.ceil(pop / 8) && try_('woodcutter')) return;
+  for (const k of ['quarry', 'mine', 'workshop', 'yard', 'townhall']) if (!count(k)) { if (try_(k)) return; if (!g.lockReason(k)) return; }
+  for (const k of GP.BUILD_ORDER) if (GP.BUILDINGS[k].kind === 'grail' && !g.lockReason(k)) { if (try_(k)) return; }
+  if (count('mine') < 2 && pop > 12 && try_('mine')) return;
+  if (count('quarry') < 2 && pop > 12 && try_('quarry')) return;
+  if (count('yard') < 2 && pop > 14 && try_('yard')) return;
+  // paperwork: audit, abolish fluff
+  for (const b of g.buildings) {
+    if (b.rejecting && b.abolished.includes(b.rejecting)) g.reinstate(b.id, b.rejecting);
+    for (const p of b.processes.slice()) {
+      if (!p.audited && g.audits > 0) g.audit(b.id, p.key);
+      if (p.audited && !p.loadBearing) g.abolish(b.id, p.key);
     }
-    const opts = GP.STATION_ORDER.map((id) => g.stations[id]).filter((st) => st.active && !g.isDone(st.id) && st.slots.includes(null) && g.canWork(c, st));
-    opts.sort((a, b) => (g.inputsReady(b) || b.reserved) - (g.inputsReady(a) || a.reserved) || st_order(a) - st_order(b));
-    if (opts[0]) g.assign(c.id, opts[0].id);
-  }
-  if (smart) {
-    for (const st of Object.values(g.stations)) {
-      if (st.rejecting && st.abolished.includes(st.rejecting) && g.gold > 20) g.reinstate(st.id, st.rejecting);
-      for (const p of st.processes.slice()) {
-        if (!p.audited && g.audits > 0) g.audit(st.id, p.key);
-        if (p.audited && !p.loadBearing) g.abolish(st.id, p.key);
-      }
-    }
-    if (g.gold > 60 && g.chars.length < 10) g.hire(g.rng() < 0.5 ? 'peasant' : 'squire');
   }
 }
-function st_order(st) { return st.def.kind === 'sub' ? 0 : st.def.kind === 'part' ? 1 : 2; }
 
-function run(seed, smart) {
+function run(seed, verbose) {
   const g = new GP.Game(seed);
   let t = 0;
   while (g.state === 'playing' && t < 60 * 60) {
-    if (g.ledgerPending) g.closeLedger();
-    if (Math.round(t * 10) % 20 === 0) bot(g, smart);
+    if (Math.round(t * 10) % 30 === 0) bot(g);
     g.tick(0.1);
     t += 0.1;
+    if (verbose && Math.round(t * 10) % 600 === 0) console.log(`y${g.year} pop ${g.population()} gen ${g.generation()} food ${g.res.food.toFixed(0)} wood ${g.res.wood.toFixed(0)} stone ${g.res.stone.toFixed(0)} gold ${g.res.gold.toFixed(0)} rt ${g.redTape()} pat ${g.patience && g.patience.toFixed(1)} made ${JSON.stringify(g.made)} | ${g.goal().slice(0, 60)}`);
   }
+  if (verbose) console.log(g.state, g.result, g.stats);
   return g;
 }
 
-const N = +process.argv[2] || 40;
-for (const smart of [false, true]) {
-  let wins = 0, days = 0, rt = 0, rej = 0, falls = 0, spawned = 0, score = 0;
-  for (let i = 0; i < N; i++) {
-    const g = run(1000 + i, smart);
-    if (g.state === 'won') { wins++; score += g.result.score; }
-    days += g.day; rt += g.redTape(); rej += g.stats.rejected; falls += g.stats.falls; spawned += g.stats.spawned;
-  }
-  console.log(`${smart ? 'smart' : 'naive'} bot: win ${wins}/${N}, avg day ${(days / N).toFixed(1)}, avg RT ${(rt / N).toFixed(0)}, rejected ${(rej / N).toFixed(1)}, falls ${(falls / N).toFixed(1)}, spawned ${(spawned / N).toFixed(1)}, avg win score ${wins ? (score / wins).toFixed(0) : '-'}`);
+const N = +process.argv[2] || 20;
+if (process.argv[3]) { run(+process.argv[3], true); process.exit(); }
+let wins = 0, years = 0, gens = 0, lostP = 0, lostE = 0, charter = 0;
+for (let i = 0; i < N; i++) {
+  const g = run(1000 + i);
+  if (g.state === 'won') { wins++; years += g.year; gens += g.generation(); }
+  else if (g.result && g.result.why === 'patience') lostP++; else if (g.result) lostE++;
+  if (g.chartered) charter++;
 }
+console.log(`bot: win ${wins}/${N} (avg year ${(years / Math.max(1, wins)).toFixed(1)}, gen ${(gens / Math.max(1, wins)).toFixed(1)}), lost patience ${lostP}, village died ${lostE}, chartered ${charter}`);
