@@ -1,582 +1,663 @@
-// Grail Pending: simulation. No DOM in here, so it runs in Node for tests.
+// Grail Pending v0.3: the saga rules. No DOM here, so it also runs in Node for balance tests.
 (function (root) {
   const GP = (root.GP = root.GP || {});
-  const { CONFIG, TYPES, STATIONS, PROCESSES, COMBOS, STAFFERS, DECREES } = GP;
+  const C = () => GP.CONFIG;
 
-  // Small seeded RNG so a run can be replayed.
   function makeRng(seed) {
-    let s = seed >>> 0 || 1;
-    return function () {
-      s ^= s << 13; s >>>= 0;
-      s ^= s >>> 17;
-      s ^= s << 5; s >>>= 0;
-      return s / 4294967296;
-    };
+    let s = (seed >>> 0) || 1;
+    return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
   }
 
-  class Game {
+  // What the Grail has become, in words.
+  GP.grailName = function (muts) {
+    const has = (k) => muts.some((m) => m.key === k);
+    if (has('horse')) return has('wood') ? 'a Wooden Horse (do not open)' : has('handle') ? 'a Horse with a Handle' : 'a Horse';
+    let noun = 'Cup';
+    if (has('bucket')) noun = has('spout') && has('handle') ? 'Watering Can' : has('lid') ? 'Butter Churn' : 'Bucket';
+    else if (has('spout') && has('handle') && has('lid')) noun = 'Teapot';
+    else if (has('handle')) noun = has('wood') ? 'Tankard' : 'Mug';
+    else if (has('lid')) noun = 'Lidded Pot';
+    else if (has('spout')) noun = 'Gravy Boat';
+    let mat = has('wood') ? 'Wooden ' : has('nojewels') ? 'Plain ' : 'Golden ';
+    if (noun === 'Tankard' || noun === 'Watering Can') mat = has('wood') ? 'Wooden ' : '';
+    let s = 'a ' + mat + noun;
+    if (has('legs')) s += ' on Legs';
+    if (has('crest')) s += ', with the Royal Crest';
+    return s;
+  };
+
+  class Saga {
     constructor(seed) {
       this.seed = seed == null ? Math.floor(Math.random() * 1e9) : seed;
       this.rng = makeRng(this.seed);
-      this.time = 0;
-      this.dayT = 0;
-      this.day = 1;
-      this.gold = CONFIG.startGold;
-      this.patience = CONFIG.startPatience;
-      this.stipend = CONFIG.stipend;
-      this.audits = CONFIG.auditsPerDay;
-      this.knightWageBonus = 0;
       this.nextId = 1;
-      this.chars = [];
-      this.staffers = [];
+      this.act = 1;
+      this.turn = 0; // seasons played in total
+      this.actTurn = 0;
+      this.year = 1;
+      this.founder = { name: 'Odo the Mad', age: 31 };
+      this.heir = null;
+      this.res = { grain: 4, timber: 0, coin: 0 };
+      this.vision = 0;
+      this.progress = 0;
+      this.buildings = { hut: 1, field: 0, workshop: 0 };
+      this.followers = [];
+      this.credit = 100;
+      this.favour = 0;
+      this.patience = 0;
+      this.clerks = 0;
+      this.meeting = 0;
+      this.agenda = [];
+      this.deferred = [];
+      this.refused = [];
+      this.muts = [];
+      this.seized = [];
+      this.choice = null;
+      this.zeal = false;
+      this.state = 'playing';
+      this.result = null;
+      this.pending = null;
       this.log = [];
-      this.events = []; // consumed by the renderer (flying parts, sounds)
-      this.state = 'playing'; // playing | won | lost
-      this.ledgerPending = null; // day-end report waiting to be shown
-      this.decreesSeen = [];
-      this.stats = { made: 0, rejected: 0, lost: 0, abolished: 0, spawned: 0, falls: 0, promotions: 0, burned: 0 };
-      this.usedNames = new Set();
-
-      this.activeRequirements = [];
-      this.stations = {};
-      for (const id of GP.STATION_ORDER) {
-        const def = STATIONS[id];
-        this.stations[id] = {
-          id, def,
-          active: !def.decreeOnly,
-          needs: Object.assign({}, def.needs),
-          slots: [null, null, null],
-          progress: 0,
-          reserved: false,
-          made: 0,
-          buffer: {},
-          processes: [],
-          abolished: [],
-          comboCount: {},
-          comboTotal: {},
-          staffSpawned: {},
-          certified: false,
-          rejecting: null,
-          lastQuality: 0,
-          qualities: [],
-        };
-        for (const c of Object.keys(def.needs)) this.stations[id].buffer[c] = 0;
-      }
-      for (const [sid, list] of Object.entries(GP.START_PROCESSES)) {
-        for (const key of list) this.addProcess(sid, key, true);
-      }
-
-      // Secret requirements: 2 of the requirable starting processes.
-      const pool = GP.REQUIRABLE.slice();
-      this.shuffle(pool);
-      this.secretRequired = pool.slice(0, 2).map(([sid, key]) => ({ sid, key }));
-      for (const r of this.secretRequired) {
-        const p = this.stations[r.sid].processes.find((p) => p.key === r.key);
-        if (p) p.loadBearing = true;
-      }
-
-      // Decree schedule: 2 requirement decrees + 4 random others.
-      const others = Object.keys(DECREES);
-      this.shuffle(others);
-      const deck = others.slice(0, 4).map((k) => ({ kind: k }));
-      for (const r of this.secretRequired) deck.push({ kind: 'require', sid: r.sid, key: r.key });
-      this.shuffle(deck);
-      // Make sure at least one requirement decree lands by day 8 so it bites mid-run.
-      const firstReq = deck.findIndex((d) => d.kind === 'require');
-      if (firstReq > 3) { const [d] = deck.splice(firstReq, 1); deck.splice(Math.floor(this.rng() * 3) + 1, 0, d); }
-      this.decreeSchedule = {};
-      GP.DECREE_DAYS.forEach((day, i) => { if (deck[i]) this.decreeSchedule[day] = deck[i]; });
-
-      // Starting staff.
-      for (const t of ['squire', 'squire', 'knight', 'peasant', 'peasant', 'craftsman']) this.hire(t, true);
-
-      this.say('The King wants the Holy Grail. The Royal Office of Sacred Procurement is on it. Eventually.');
+      this.fx = [];
+      this.resolve = C().resolve;
+      this.guard = 0;
+      this.fight = null;
+      this.bonusHours = 0;
+      this.queue = [];
+      this.committees = [];
+      this.tf = {};
+      this.next = null;
+      this.stats = { cardsPlayed: 0, accepted: 0, refused: 0, deferred: 0, silent: 0 };
+      this.deck = []; // all owned cards
+      this.drawPile = [];
+      this.discard = [];
+      this.hand = [];
+      this.exhausted = [];
+      for (const k of GP.STARTER.village) this.addCard(k, true);
+      this.say(`${this.founder.name} dreamed of a cup made of light, told everyone, and was thrown out of the village. Twice.`, 'story');
+      this.startTurn();
     }
 
-    // ---------- helpers ----------
-    shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-    pick(a) { return a[Math.floor(this.rng() * a.length)]; }
-    say(text, kind = 'info') { this.log.push({ t: this.time, day: this.day, text, kind }); if (this.log.length > 80) this.log.shift(); }
-    emit(e) { this.events.push(e); }
-    char(id) { return this.chars.find((c) => c.id === id); }
-
-    redTape() {
-      let rt = 0;
-      for (const st of Object.values(this.stations)) if (st.active) for (const p of st.processes) rt += PROCESSES[p.key].rt;
-      for (const s of this.staffers) rt += STAFFERS[s.key].rt;
-      return Math.min(CONFIG.redTapeMax, rt);
+    // ---------- helpers used by cards ----------
+    say(text, cls) { this.log.push({ text, cls: cls || '', year: this.year }); }
+    float(text, at, color) { this.fx.push({ type: 'float', text, at: at || 'center', color }); }
+    gain(k, n, at) {
+      this.res[k] = Math.max(0, this.res[k] + n);
+      if (n > 0) this.float(`+${n} ${k}`, at || 'center', k === 'coin' ? '#f2c230' : k === 'grain' ? '#e8d27a' : '#c08a52');
     }
-    redTapeFactor() { return 1 / (1 + this.redTape() / 100); }
-
-    wageOf(c) {
-      let w = TYPES[c.type].wage;
-      if (TYPES[c.type].faction === 'knights') w += this.knightWageBonus;
-      if (c.at && TYPES[c.type].faction === 'villagers' && c.type !== 'rebel') {
-        const st = this.stations[c.at];
-        if (st.slots.some((id) => id && this.char(id).type === 'rebel')) w = w / 2;
+    capacity() { return 3 * this.buildings.hut; }
+    addFollower(type, why) {
+      if (this.followers.length >= this.capacity()) return false;
+      const name = GP.NAMES[Math.floor(this.rng() * GP.NAMES.length)];
+      const f = { id: this.nextId++, name, type, doing: 'arrives' };
+      this.followers.push(f);
+      this.say(`${name} the ${type} ${why || 'joined you.'}`);
+      this.fx.push({ type: 'join', id: f.id });
+      this.float('+1 follower', 'road', '#9be07a');
+      return true;
+    }
+    addVision(n) {
+      this.vision += n;
+      this.float(`+${n} vision`, 'sky', '#bfe3ff');
+      this.fx.push({ type: 'vision' });
+    }
+    addProgress(n) {
+      const before = this.progress;
+      this.progress = Math.min(C().progressNeeded, this.progress + n);
+      if (this.progress > before) {
+        this.float(`+${this.progress - before} Grail work`, this.act === 3 ? 'table' : 'workshop', '#f2c230');
+        for (let i = before; i < this.progress; i++) if (i % 2 === 1) this.say(`The ${GP.PARTS[i]} is finished.`, 'good');
       }
-      return w;
     }
-
-    dailyCosts() {
-      let wages = 0;
-      for (const c of this.chars) wages += this.wageOf(c);
-      let staff = 0;
-      for (const s of this.staffers) staff += STAFFERS[s.key].wage;
-      let upkeep = 0;
-      for (const st of Object.values(this.stations)) if (st.active) for (const p of st.processes) upkeep += PROCESSES[p.key].upkeep || 0;
-      return { wages, staff, upkeep, total: wages + staff + upkeep };
+    build(k) {
+      this.buildings[k]++;
+      this.fx.push({ type: 'build', key: k });
+      const say = { hut: 'A new hut goes up. It leans, but with confidence.', field: 'A field is ploughed. Mostly rocks, but some field.', workshop: 'The Grail Workshop is built. Smoke, sparks and a sign that says NO VISITORS.' };
+      this.say(say[k], 'good');
     }
-
-    hasStaffer(key) { return this.staffers.some((s) => s.key === key); }
-
-    // ---------- people ----------
-    newName(faction) {
-      const free = GP.NAMES[faction].filter((n) => !this.usedNames.has(n));
-      let n = free.length ? this.pick(free) : this.pick(GP.NAMES[faction]) + ' II';
-      this.usedNames.add(n);
-      return n;
-    }
-
-    hire(type, free) {
-      const cost = { squire: 15, peasant: 10 }[type] || 0;
-      if (!free) {
-        if (this.gold < cost) { this.say('The treasury cannot afford a new hire. The treasury has filed a complaint.', 'bad'); return null; }
-        this.gold -= cost;
-      }
-      const c = { id: this.nextId++, type, name: this.newName(TYPES[type].faction), at: null, xp: 0, vice: free ? 0 : 10, strike: 0, bark: null, idleT: 0 };
-      this.chars.push(c);
-      if (!free) this.say(`${c.name} the ${TYPES[type].name} has been hired after only three interviews.`);
+    addCard(key, silent) {
+      const c = { id: this.nextId++, key };
+      this.deck.push(c);
+      this.discard.push(c);
+      if (!silent) this.say(`New card: ${GP.CARDS[key].name}.`);
       return c;
     }
-
-    bark(c, text) { c.bark = { text, t: 3 }; }
-
-    canWork(c, st) {
-      const makers = st.def.makers;
-      if (makers.includes(c.type)) return true;
-      const as = TYPES[c.type].worksAs;
-      return !!(as && as.some((t) => makers.includes(t)));
+    addCurse(key, why) {
+      this.addCard(key, true);
+      this.say(`${why ? why + ' ' : ''}Added to your deck: ${GP.CARDS[key].name}.`, 'bad');
+      this.float('+' + GP.CARDS[key].name, 'center', '#c58cff');
+      this.fx.push({ type: 'curse', key });
     }
-
-    // Move a character to a station slot (or null = courtyard). Returns true if it happened.
-    assign(charId, sid, slot) {
-      const c = this.char(charId);
-      if (!c || this.state !== 'playing') return false;
-      if (sid == null) { this.unassign(c); return true; }
-      const st = this.stations[sid];
-      if (!st || !st.active) return false;
-      if (slot == null) slot = st.slots.indexOf(null);
-      if (slot < 0 || slot >= st.slots.length) return false;
-      const occupant = st.slots[slot];
-      if (occupant === c.id) return true;
-      const from = c.at, fromSlot = from ? this.stations[from].slots.indexOf(c.id) : -1;
-      this.unassign(c);
-      if (occupant) {
-        const o = this.char(occupant);
-        this.unassign(o);
-        // Swap places if the dragged person came from a station.
-        if (from && fromSlot >= 0) { this.stations[from].slots[fromSlot] = o.id; o.at = from; }
-      }
-      st.slots[slot] = c.id;
-      c.at = sid;
-      c.idleT = 0;
-      this.bark(c, this.canWork(c, st) ? this.pick(GP.BARKS.assign) : this.pick(GP.BARKS.wrong));
-      return true;
-    }
-
-    unassign(c) {
-      if (!c.at) return;
-      const st = this.stations[c.at];
-      const i = st.slots.indexOf(c.id);
-      if (i >= 0) st.slots[i] = null;
-      c.at = null;
-    }
-
-    dismiss(charId) {
-      const c = this.char(charId);
+    removeCard(id) {
+      const c = this.deck.find((x) => x.id === id);
       if (!c) return;
-      if (this.gold < CONFIG.severance) { this.say('Cannot afford the severance. They stay, smugly.', 'bad'); return; }
-      this.gold -= CONFIG.severance;
-      this.unassign(c);
-      this.chars = this.chars.filter((x) => x.id !== c.id);
-      this.say(`${c.name} was let go with a severance scroll and a firm handshake (${CONFIG.severance}g).`);
+      for (const k of ['deck', 'drawPile', 'discard', 'hand']) this[k] = this[k].filter((x) => x.id !== id);
+      this.say(`Removed from your deck: ${GP.CARDS[c.key].name}.`, 'good');
     }
-
-    fireStaffer(id) {
-      const s = this.staffers.find((x) => x.id === id);
-      if (!s) return;
-      if (this.gold < CONFIG.staffSeverance) { this.say('Cannot afford the severance. The staffer files a memo about it.', 'bad'); return; }
-      this.gold -= CONFIG.staffSeverance;
-      this.staffers = this.staffers.filter((x) => x.id !== id);
-      for (const c of this.chars) c.vice = Math.min(99, c.vice + 5);
-      this.say(`The ${STAFFERS[s.key].name} was dismissed (${CONFIG.staffSeverance}g). Morale dips; everyone wonders if they are next.`);
+    removeCurse() {
+      const c = this.deck.find((x) => GP.CARDS[x.key].kind === 'curse');
+      if (c) this.removeCard(c.id);
     }
-
-    spawnStaffer(key, why) {
-      const s = { id: this.nextId++, key };
-      this.staffers.push(s);
-      this.stats.spawned++;
-      this.say(`${why} A ${STAFFERS[key].name} has joined the Annex.`, 'spawn');
-      this.emit({ type: 'spawn' });
+    askRemove(text) {
+      this.queue.unshift({ type: 'remove', title: 'Remove a Card', text, options: this.deck.map((c) => c.id) });
+      this.advance();
     }
-
-    // ---------- processes ----------
-    addProcess(sid, key, initial) {
-      const st = this.stations[sid];
-      if (st.processes.some((p) => p.key === key)) return false;
-      st.processes.push({ key, audited: false, loadBearing: false });
-      st.abolished = st.abolished.filter((k) => k !== key);
-      if (!initial) {
-        this.stats.spawned++;
-        this.emit({ type: 'spawn', sid });
+    hurt(n, why) {
+      if (n <= 0) return;
+      this.resolve -= n;
+      this.float(`-${n} resolve`, this.fight ? 'boss' : 'center', '#ff7a6a');
+      if (why) this.say(`${why}: -${n} resolve.`, 'd');
+      this.fx.push({ type: 'hurt' });
+    }
+    heal(n) {
+      this.resolve = Math.min(C().resolve, this.resolve + n);
+      this.float(`+${n} resolve`, 'center', '#9be07a');
+    }
+    // curses still in hand at the end of a turn
+    curseTick() {
+      for (const c of this.hand.slice()) { const d = GP.CARDS[c.key]; if (d.endInHand) d.endInHand(this); }
+    }
+    // pending prompts are queued; when the queue empties, `next` says what happens
+    push(p) { this.queue.push(p); }
+    advance() {
+      if (this.pending || this.state !== 'playing') return;
+      if (this.resolve <= 0) return this.breakdown();
+      if (this.queue.length) { this.pending = this.queue.shift(); return; }
+      const n = this.next;
+      this.next = null;
+      if (n === 'turn') this.startTurn();
+      else if (n) this[n]();
+    }
+    breakdown() {
+      if (this.act === 3) {
+        // the heir cracks at the unveiling: the Chancellor takes the credit
+        this.credit = 0;
+        this.say('You crack. The Lord Chancellor unveils the Grail himself and thanks his own vision.', 'bad');
+        this.fight = null;
+        return this.finish();
       }
-      this.refreshRequirement(sid);
-      return true;
+      this.finish('broken');
     }
-
-    isRequired(sid, key) { return this.activeRequirements.some((r) => r.sid === sid && r.key === key); }
-
-    abolish(sid, key) {
-      const st = this.stations[sid];
-      const i = st.processes.findIndex((p) => p.key === key);
-      if (i < 0) return;
-      const [p] = st.processes.splice(i, 1);
-      st.abolished.push(key);
-      this.stats.abolished++;
-      this.say(`Abolished "${PROCESSES[key].name}" at ${st.def.name}. A small bonfire of forms is held.`);
-      this.emit({ type: 'abolish', sid });
-      if (this.isRequired(sid, key)) this.stats.burned++;
-      this.refreshRequirement(sid);
-      // Remember it was load-bearing even if removed (for the reveal later).
-      if (p.loadBearing) st.abolishedLoadBearing = (st.abolishedLoadBearing || []).concat(key);
+    // ---------- committees ----------
+    yours() { return this.committees.filter((c) => c.side === 'you'); }
+    rivals() { return this.committees.filter((c) => c.side === 'rival'); }
+    has(key) { return this.committees.some((c) => c.side === 'you' && c.key === key); }
+    freeNo() { return this.act === 3 && this.has('sayno') && !this.tf.sayno; }
+    addCommittee(key) {
+      const d = GP.COMMITTEES[key];
+      if (d.side === 'you' && this.yours().length >= GP.SEATS) return null;
+      const c = { id: this.nextId++, key, side: d.side, hp: d.hp || 0, maxHp: d.hp || 0, t: 0 };
+      this.committees.push(c);
+      this.say(d.side === 'you' ? `You charter the ${d.name}. ${d.text}` : `A rival committee forms: the ${d.name}. ${d.text}`, d.side === 'you' ? 'good' : 'bad');
+      this.fx.push({ type: 'committee', key, side: d.side });
+      this.float(d.name, 'table', d.side === 'you' ? '#9be07a' : '#ff9b8a');
+      return c;
     }
-
-    reinstate(sid, key) {
-      if (this.gold < CONFIG.reinstateCost) { this.say('Reinstating paperwork costs gold. You have less gold than paperwork.', 'bad'); return; }
-      this.gold -= CONFIG.reinstateCost;
-      const st = this.stations[sid];
-      st.abolished = st.abolished.filter((k) => k !== key);
-      st.processes.push({ key, audited: true, loadBearing: this.isRequired(sid, key) || this.secretRequired.some((r) => r.sid === sid && r.key === key) });
-      this.say(`Reinstated "${PROCESSES[key].name}" at ${st.def.name} (${CONFIG.reinstateCost}g). The forms were in a drawer all along.`);
-      this.refreshRequirement(sid);
+    dissolve(c, how) {
+      this.committees = this.committees.filter((x) => x !== c);
+      this.stats.dissolved = (this.stats.dissolved || 0) + 1;
+      this.say(`The ${GP.COMMITTEES[c.key].name} is ${how || 'dissolved'}.`, 'good');
+      this.fx.push({ type: 'dissolve', key: c.key });
+      this.float('Dissolved!', 'table', '#9be07a');
     }
-
-    audit(sid, key) {
-      if (this.audits <= 0) { this.say('No audits left today. The Auditor has gone home early to audit his dinner.', 'bad'); return; }
-      const p = this.stations[sid].processes.find((x) => x.key === key);
-      if (!p || p.audited) return;
-      this.audits--;
-      p.audited = true;
-      this.say(`Audit of "${PROCESSES[key].name}": ${p.loadBearing ? 'LOAD-BEARING. Remove it and a future decree will bite.' : 'pure fluff. Nobody would miss it.'}`, p.loadBearing ? 'warn' : 'info');
+    hitCommittee(c, n) {
+      if (!c || n <= 0) return;
+      c.hp -= n;
+      this.float(`-${n} quorum`, 'table', '#ffd27a');
+      this.fx.push({ type: 'hit' });
+      if (c.hp <= 0) this.dissolve(c, 'lost its quorum and');
     }
-
-    refreshRequirement(sid) {
-      const st = this.stations[sid];
-      const missing = this.activeRequirements.find((r) => r.sid === sid && !st.processes.some((p) => p.key === r.key));
-      st.rejecting = missing ? missing.key : null;
+    takeOver(c) {
+      const to = GP.COMMITTEES[c.key].takeover;
+      this.committees = this.committees.filter((x) => x !== c);
+      this.say(`You take over the ${GP.COMMITTEES[c.key].name}. New letterhead: the ${GP.COMMITTEES[to].name}.`, 'good');
+      this.addCommittee(to);
     }
-
-    // ---------- production ----------
-    // Units a station still has to complete (including the one in progress).
-    need(sid) {
-      const st = this.stations[sid];
-      if (!st.active) return 0;
-      if (!st.def.parent) return Math.max(0, 1 - st.made);
-      const p = this.stations[st.def.parent];
-      const per = p.needs[sid] || 0;
-      const parentFuture = this.need(p.id) - (p.reserved ? 1 : 0);
-      return Math.max(0, parentFuture * per - (p.buffer[sid] || 0));
+    weakestRival() { return this.rivals().sort((a, b) => a.hp - b.hp)[0]; }
+    bossHit(n) {
+      if (!this.fight || n <= 0) return;
+      const shield = this.rivals().find((c) => GP.COMMITTEES[c.key].shield);
+      if (shield) { this.float('Shielded by a subcommittee!', 'boss', '#d0c0ff'); return this.hitCommittee(shield, n); }
+      this.fight.hp -= n;
+      this.float(`-${n} ${this.fight.key === 'elder' ? 'doubt' : 'resolve'}`, 'boss', '#ffd27a');
+      this.fx.push({ type: 'hit' });
     }
-
-    isDone(sid) { return this.need(sid) <= 0 && !this.stations[sid].reserved; }
-
-    inputsReady(st) {
-      for (const [c, n] of Object.entries(st.needs)) if ((st.buffer[c] || 0) < n) return false;
-      return true;
+    hitTarget(n, t) {
+      if (t && t.side === 'rival') this.hitCommittee(t, n);
+      else if (this.fight) this.bossHit(n);
+      else this.hitCommittee(this.weakestRival(), n);
+      if (this.fight && this.fight.hp <= 0) this.winFight();
     }
-
-    workersAt(st) { return st.slots.filter(Boolean).map((id) => this.char(id)); }
-
-    activeCombos(st) {
-      const types = this.workersAt(st).map((c) => c.type);
-      return COMBOS.filter((cb) => cb.test(types));
+    autoHit(n, src) { if (this.fight || this.rivals().length) { this.say(`${src}: ${n} ⚔.`, 'd'); this.hitTarget(n); } }
+    burn(card) {
+      this.hand = this.hand.filter((x) => x !== card);
+      this.deck = this.deck.filter((x) => x !== card);
+      this.exhausted.push(card);
+      this.say(`The Ethics Board burns ${GP.CARDS[card.key].name}.`, 'good');
+      this.float('Burned: ' + GP.CARDS[card.key].name, 'center', '#9be07a');
     }
-
-    workRate(st) {
-      const workers = this.workersAt(st).filter((c) => this.canWork(c, st) && c.strike <= 0);
-      if (!workers.length) return 0;
-      let power = 0;
-      for (const c of workers) {
-        let p = TYPES[c.type].power;
-        if (TYPES[c.type].faction === 'knights' && this.hasStaffer('stablehand')) p *= 1.1;
-        power += p;
-      }
-      const hasAristocrat = this.workersAt(st).some((c) => c.type === 'aristocrat');
-      if (hasAristocrat) power *= 1.25;
-      for (const cb of this.activeCombos(st)) power *= cb.speed;
-      let extra = 0;
-      for (const p of st.processes) extra += PROCESSES[p.key].work;
-      let rate = power / (1 + extra);
-      rate *= this.redTapeFactor();
-      if (this.gold < 0) rate *= 0.3;
-      return rate;
+    committeeTick(which) {
+      for (const c of this.committees.slice()) { const d = GP.COMMITTEES[c.key]; if (d[which] && this.committees.includes(c)) d[which](this, c); }
     }
+    convene() { this.say('You convene all your committees.', 'story'); for (const c of this.yours()) { const d = GP.COMMITTEES[c.key]; if (d.end) d.end(this, c); } }
+    extraCR(src) { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${src} adds to the agenda: ${GP.CHANGES[k].title}.`, 'bad'); } }
+    spawnScheduled(t) { const k = (GP.RIVAL_SCHEDULE[this.act] || {})[t]; if (k && !this.committees.some((c) => c.key === k)) this.addCommittee(k); }
+    costOf(c) { const d = GP.CARDS[c.key]; if (d.cost == null) return null; return this.has('steering') && !this.tf.played ? 0 : d.cost; }
+    targetById(id) { if (id == null) return null; return this.agenda.find((x) => x.id === id) || this.committees.find((x) => x.id === id) || null; }
 
-    status(sid) {
-      const st = this.stations[sid];
-      if (!st.active) return 'inactive';
-      if (this.isDone(sid)) return 'done';
-      if (st.rejecting) return 'rejecting';
-      if (!st.reserved && !this.inputsReady(st)) return 'waiting';
-      if (this.workRate(st) <= 0) return 'idle';
-      return 'working';
-    }
-
-    tick(dt) {
-      if (this.state !== 'playing' || this.ledgerPending) return;
-      this.time += dt;
-      this.dayT += dt;
-
-      this.tickPeople(dt);
-      for (const sid of GP.STATION_ORDER) this.tickStation(this.stations[sid], dt);
-
-      if (this.dayT >= CONFIG.dayLength) this.endDay();
-    }
-
-    tickPeople(dt) {
-      const stewardMult = this.hasStaffer('steward') ? 0.7 : 1;
-      for (const c of this.chars.slice()) {
-        const T = TYPES[c.type];
-        if (c.bark) { c.bark.t -= dt; if (c.bark.t <= 0) c.bark = null; }
-        if (c.strike > 0) c.strike -= dt;
-        const st = c.at ? this.stations[c.at] : null;
-        const working = st && this.canWork(c, st) && this.status(st.id) === 'working' && c.strike <= 0;
-        if (T.faction === 'knights') {
-          // Idle knights gamble. Busy knights stay out of trouble.
-          if (!working) {
-            c.vice += 1.0 * dt;
-            c.idleT += dt;
-            if (c.idleT > 12 && this.rng() < dt * 0.08) this.bark(c, this.pick(GP.BARKS.gamble));
-          } else { c.vice -= 0.5 * dt; c.idleT = 0; }
-        } else {
-          // Villagers burn out from overwork and recover when resting.
-          if (working) {
-            let m = 0.6 * stewardMult;
-            if (st.processes.some((p) => PROCESSES[p.key].viceMult)) m *= 0.5;
-            c.vice += m * dt;
-            if (c.vice > 70 && this.rng() < dt * 0.05) this.bark(c, this.pick(GP.BARKS.tired));
-          } else if (!c.at) c.vice -= 2.0 * dt;
-          else c.vice -= 0.5 * dt;
+    drawCards(n) {
+      for (let i = 0; i < n; i++) {
+        if (!this.drawPile.length) {
+          if (!this.discard.length) return;
+          this.drawPile = this.shuffle(this.discard);
+          this.discard = [];
         }
-        c.vice = Math.max(0, c.vice);
-        if (c.vice >= 100 && T.fallTo) this.fall(c);
+        this.hand.push(this.drawPile.pop());
       }
     }
+    shuffle(a) {
+      a = a.slice();
+      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+      return a;
+    }
+    pick(arr) { return arr[Math.floor(this.rng() * arr.length)]; }
 
-    fall(c) {
-      const to = TYPES[c.type].fallTo;
-      const from = TYPES[c.type].name;
-      c.type = to;
-      c.vice = 0;
-      c.xp = 0;
-      this.stats.falls++;
-      if (to === 'rebel') c.strike = 30;
-      this.bark(c, GP.BARKS.fall[to]);
-      const why = to === 'drunkard' ? 'lost everything at dice' : 'was overworked one shift too many';
-      this.say(`${c.name} the ${from} ${why} and is now a ${TYPES[to].name}.`, 'bad');
-      this.emit({ type: 'fall' });
+    // ---------- turn flow ----------
+    maxEnergy() { if (this.act === 3) return C().hours + this.bonusHours; return C().energy + (this.act === 2 && this.followers.length >= 5 ? 1 : 0); }
+    startTurn() {
+      this.discard.push(...this.hand);
+      this.hand = [];
+      this.energy = this.maxEnergy();
+      this.guard = 0;
+      this.tf = {};
+      if (this.act === 3 && !this.fight) this.openMeeting();
+      this.drawCards(C().handSize);
+      this.committeeTick('start');
     }
 
-    promote(c) {
-      const to = TYPES[c.type].promoteTo;
-      const from = TYPES[c.type].name;
-      c.type = to;
-      c.xp = 0;
-      this.stats.promotions++;
-      this.bark(c, GP.BARKS.promote[to]);
-      this.say(`${c.name} has been promoted from ${from} to ${TYPES[to].name}!`, 'good');
-      this.emit({ type: 'promote' });
-      if (to === 'aristocrat' && !this.hasStaffer('herald')) this.spawnStaffer('herald', `${c.name} demands to be announced.`);
-      if (to === 'artisan' && c.at) {
-        if (this.addProcess(c.at, 'hallmark')) this.say(`${c.name} founds a Hallmark Registry at ${this.stations[c.at].def.name}.`, 'spawn');
+    canPlay(cardId, targetId) {
+      if (this.state !== 'playing' || this.pending) return 'Not now.';
+      const c = this.hand.find((x) => x.id === cardId);
+      if (!c) return 'Not in hand.';
+      const d = GP.CARDS[c.key];
+      if (d.cost == null) return 'This card cannot be played. It just sits there.';
+      if (this.costOf(c) > this.energy) return this.act === 3 ? 'Not enough hours left in this meeting.' : 'Not enough energy this season.';
+      const target = this.targetById(targetId);
+      if (target && target.side && !d.target && !d.rival && !d.hit) return 'That card does nothing to a committee.';
+      if (target && target.side === 'you') return 'That is your own committee.';
+      if (d.req) return d.req(this, target);
+      return null;
+    }
+    needsTarget(cardId) {
+      const c = this.hand.find((x) => x.id === cardId);
+      return !!(c && GP.CARDS[c.key].target);
+    }
+    play(cardId, targetId) {
+      const why = this.canPlay(cardId, targetId);
+      if (why) return why;
+      const c = this.hand.find((x) => x.id === cardId);
+      const d = GP.CARDS[c.key];
+      this.energy -= this.costOf(c);
+      this.tf.played = true;
+      this.hand = this.hand.filter((x) => x !== c);
+      if (d.exhaust) { this.exhausted.push(c); this.deck = this.deck.filter((x) => x !== c); } else this.discard.push(c);
+      this.stats.cardsPlayed++;
+      this.fx.push({ type: 'play', key: c.key });
+      const target = this.targetById(targetId);
+      d.play(this, target);
+      if (d.hit && target && target.side === 'rival' && this.committees.includes(target)) this.hitCommittee(target, d.hit);
+      else if (d.hit && this.fight) this.bossHit(d.hit);
+      if (this.fight) {
+        if (d.guard) { this.guard += d.guard; this.float(`+${d.guard} composure`, 'center', '#9fd0ff'); }
+        if (this.fight.hp <= 0) this.winFight();
       }
+      return null;
     }
 
-    tickStation(st, dt) {
-      if (!st.active) return;
-      if (!st.reserved) {
-        if (this.need(st.id) <= 0 || !this.inputsReady(st)) return;
-        if (this.workRate(st) <= 0) return; // don't consume inputs until someone can work
-        for (const [c, n] of Object.entries(st.needs)) st.buffer[c] -= n;
-        st.reserved = true;
-        st.progress = 0;
-      }
-      st.progress += this.workRate(st) * dt;
-      if (st.progress >= st.def.work) this.complete(st);
+    // ---------- bosses ----------
+    intent() { if (!this.fight) return null; const b = GP.BOSSES[this.fight.key]; return b.intents[this.fight.i % b.intents.length]; }
+    bossIntro(key) {
+      const b = GP.BOSSES[key];
+      this.push({ type: 'story', id: 'boss:' + key, title: `${b.name}, ${b.sub}`, text: b.intro + '\n\nYou can see what they will do next turn. Cards hit with ⚔ and block with 🛡.' });
+      this.fx.push({ type: 'boss', key });
     }
-
-    complete(st) {
-      st.reserved = false;
-      st.progress = 0;
-      const workers = this.workersAt(st).filter((c) => this.canWork(c, st) && c.strike <= 0);
-      const combos = this.activeCombos(st);
-
-      // Quality: best worker skill, plus the average of inputs, plus bonuses.
-      let q = workers.length ? workers.reduce((a, c) => a + TYPES[c.type].quality, 0) / workers.length : 1;
-      for (const cb of combos) q += cb.quality || 0;
-      for (const p of st.processes) q += PROCESSES[p.key].quality || 0;
-      let masterpiece = false;
-      if (workers.some((c) => c.type === 'drunkard') && this.rng() < 0.1) { q += 3; masterpiece = true; }
-      const inputQ = st.inputQ && st.inputQ.length ? st.inputQ.reduce((a, b) => a + b, 0) / st.inputQ.length : null;
-      if (inputQ != null) q = (q + inputQ) / 2;
-      st.inputQ = [];
-
-      // Combo side effects (counted even when rejected: the paperwork still happened).
-      for (const cb of combos) {
-        st.comboCount[cb.key] = (st.comboCount[cb.key] || 0) + 1;
-        st.comboTotal[cb.key] = (st.comboTotal[cb.key] || 0) + 1;
-        if (cb.spawnProcess && st.comboCount[cb.key] >= cb.processEvery && !st.processes.some((p) => p.key === cb.spawnProcess)) {
-          st.comboCount[cb.key] = 0;
-          this.addProcess(st.id, cb.spawnProcess);
-          this.say(`${cb.name} at ${st.def.name} has created a ${PROCESSES[cb.spawnProcess].name}. Efficiency breeds paperwork.`, 'spawn');
-        }
-        if (cb.spawnStaff && !st.staffSpawned[cb.key] && st.comboTotal[cb.key] >= cb.staffAt) {
-          st.staffSpawned[cb.key] = true;
-          this.spawnStaffer(cb.spawnStaff, `${cb.name} at ${st.def.name} needs support staff.`);
-        }
-      }
-
-      // XP for everyone who actually worked.
-      for (const c of workers) {
-        c.xp++;
-        const T = TYPES[c.type];
-        if (T.promoteTo && c.xp >= T.xp) this.promote(c);
-      }
-      if (masterpiece && workers.length) this.bark(workers.find((c) => c.type === 'drunkard'), GP.BARKS.masterpiece);
-
-      if (st.rejecting) {
-        this.stats.rejected++;
-        this.say(`The King's Inspector rejects a ${st.def.short} from ${st.def.name}: no ${PROCESSES[st.rejecting].name}. Reinstate it to stop the rejections.`, 'bad');
-        if (workers.length) this.bark(workers[0], GP.BARKS.rejected);
-        this.emit({ type: 'reject', sid: st.id });
-        // Inputs are lost too: the inspector keeps them "as evidence".
-        return;
-      }
-
-      st.made++;
-      st.lastQuality = q;
-      st.qualities.push(q);
-      this.stats.made++;
-      const certified = combos.some((cb) => cb.certify) || st.processes.some((p) => p.key === 'notaryDesk');
-      this.emit({ type: 'made', sid: st.id, to: st.def.parent });
-
-      if (st.def.parent) {
-        const p = this.stations[st.def.parent];
-        p.buffer[st.id] = (p.buffer[st.id] || 0) + 1;
-        p.inputQ = (p.inputQ || []).concat(q);
-      }
-
-      if (st.def.kind === 'part') {
-        let bonus = certified ? 2 : 1;
-        if (this.hasStaffer('herald')) bonus += 1;
-        this.patience += bonus;
-        this.say(`${st.def.name} completed${certified ? ' and CERTIFIED' : ''}! The King is pleased: +${bonus} day${bonus > 1 ? 's' : ''} of Royal Patience.`, 'good');
-      }
-      if (st.def.kind === 'grail') this.win(q);
+    startFight(key) {
+      const b = GP.BOSSES[key];
+      this.fight = { key, hp: b.hp, maxHp: b.hp, i: 0 };
+      this.say(`${b.name} arrives, ${b.sub}`, 'story');
+      if (this.act === 3) { this.agenda = []; }
+      if (key === 'chancellor') { this.addCommittee('lastminute'); this.addCommittee('forms'); }
+      this.next = 'turn';
     }
-
-    // ---------- days ----------
-    endDay() {
-      this.dayT = 0;
-      const costs = this.dailyCosts();
-      const report = { day: this.day, stipend: this.stipend, costs, lost: null, decree: null, startGold: this.gold };
-      this.gold += this.stipend - costs.total;
-      this.patience -= 1;
-      if (this.redTape() >= CONFIG.redTapeMax) {
-        const options = [];
-        for (const st of Object.values(this.stations)) for (const [k, n] of Object.entries(st.buffer)) if (n > 0) options.push([st, k]);
-        if (options.length) {
-          const [st, k] = this.pick(options);
-          st.buffer[k]--;
-          this.stats.lost++;
-          report.lost = STATIONS[k].name;
-          this.say(`Red Tape is at maximum. The Office has misplaced a ${STATIONS[k].name}. It was filed under "G" for "Gone".`, 'bad');
-        }
-      }
-      this.audits = CONFIG.auditsPerDay;
-      report.endGold = this.gold;
-      report.patience = this.patience;
-      report.redTape = this.redTape();
-      if (this.patience <= 0) {
-        this.lose();
-        return;
-      }
-      this.day++;
-      const d = this.decreeSchedule[this.day];
-      if (d) report.decree = this.applyDecree(d);
-      this.ledgerPending = report;
-    }
-
-    closeLedger() { this.ledgerPending = null; }
-
-    applyDecree(d) {
-      let title, text;
-      if (d.kind === 'require') {
-        const st = this.stations[d.sid];
-        title = `Decree: Paperwork for ${st.def.name}`;
-        text = `By order of the King, every ${st.def.short} must now come with a ${PROCESSES[d.key].name}. He read about it somewhere. Inspectors start today.`;
-        this.activeRequirements.push({ sid: d.sid, key: d.key });
-        this.refreshRequirement(d.sid);
-        if (st.rejecting) {
-          text += ` You abolished that one. ${st.def.name} output will be rejected until you reinstate it.`;
-        }
+    winFight() {
+      const key = this.fight.key;
+      this.fight = null;
+      this.committees = this.committees.filter((c) => !GP.COMMITTEES[c.key].shield);
+      this.guard = 0;
+      this.discard.push(...this.hand);
+      this.hand = [];
+      this.stats.bosses = (this.stats.bosses || 0) + 1;
+      this.say(`You beat ${GP.BOSSES[key].name}.`, 'good');
+      this.fx.push({ type: 'bosswin', key });
+      if (key === 'elder') {
+        this.heal(8);
+        this.push({ type: 'story', id: 'village', title: 'The Hut Becomes a Village',
+          text: `The Elder storms off, muttering. Two of your old neighbours stay behind to listen.\n\nTen winters pass. ${this.founder.name}'s followers have children, the children have opinions, and somebody builds a fence. It is a village now, and villages need a Grail Workshop.\n\nNew cards: Build the Grail Workshop, Plough a Field.` });
+      } else if (key === 'collector') {
+        this.heal(8);
+        const why = this.progress >= C().act2.progressForKing ? 'The Tax Collector leaves, but his report about your marvellous half-a-cup reaches the Court.' : 'The Tax Collector leaves, and his report about a mad village building a holy cup reaches the Court.';
+        this.push({ type: 'story', id: 'herald', title: 'A Herald Arrives',
+          text: `${why}\n\nA herald unrolls a very long scroll. "By order of His Majesty, the Grail is hereby a Royal Initiative. Your idea has been graciously Acquired. Thank you for your service."` });
+        this.fx.push({ type: 'herald' });
       } else {
-        const def = DECREES[d.kind];
-        title = def.title; text = def.text;
-        if (d.kind === 'austerity') this.stipend -= 6;
-        if (d.kind === 'payrise') this.knightWageBonus += 1;
-        if (d.kind === 'falcon') this.patience += 2;
-        if (d.kind === 'census') this.spawnStaffer('census', 'The Census begins.');
-        if (d.kind === 'joust') {
-          for (const c of this.chars) if (TYPES[c.type].faction === 'knights') { this.unassign(c); c.vice = Math.min(99, c.vice + 25); }
-        }
-        if (d.kind === 'efficiency') {
-          const opts = GP.STATION_ORDER.filter((sid) => this.stations[sid].active && !this.isDone(sid) && !this.stations[sid].processes.some((p) => p.key === 'efficiencyBoard'));
-          if (opts.length) { const sid = this.pick(opts); this.addProcess(sid, 'efficiencyBoard'); text += ` It sits at ${this.stations[sid].def.name}.`; }
-        }
-        if (d.kind === 'handles') {
-          const h = this.stations.handles;
-          h.active = true;
-          this.stations.bowl.needs.handles = 2;
-          this.stations.bowl.buffer.handles = 0;
-          if (this.stations.bowl.made > 0) text += ' Luckily the Bowl is already finished. The handles will be "added in post".';
+        for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+        this.next = 'finish';
+      }
+      this.advance();
+    }
+    fightEndTurn() {
+      const b = GP.BOSSES[this.fight.key];
+      let it = this.intent();
+      if (this.fight.key === 'chancellor') {
+        if (it.type === 'cr' && !this.committees.some((c) => c.key === 'lastminute')) it = { type: 'attack', n: 5, text: 'Sulks, loudly' };
+        if (it.type === 'curse' && !this.committees.some((c) => c.key === 'forms')) it = { type: 'attack', n: 5, text: 'Waves an empty form' };
+      }
+      // agenda items the Chancellor raised last turn pass in silence now
+      if (this.act === 3) for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+      if (it.type === 'attack') { const dmg = Math.max(0, it.n - this.guard); this.hurt(dmg, `${b.name}: ${it.text}`); if (dmg < it.n) this.float(`blocked ${it.n - dmg}`, 'center', '#9fd0ff'); }
+      else if (it.type === 'curse') for (let i = 0; i < it.n; i++) this.addCurse(it.key, i ? '' : `${b.name}: ${it.text}.`);
+      else if (it.type === 'drain') { const lost = Math.min(this.res[it.res], it.n); this.res[it.res] -= lost; this.say(`${b.name}: ${it.text} (-${lost} ${it.res}).`, 'bad'); this.float(`-${lost} ${it.res}`, 'boss', '#ff9b8a'); }
+      else if (it.type === 'cr') { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${b.name}: ${it.text}: ${GP.CHANGES[k].title}. Answer it next turn or it passes.`, 'bad'); } }
+      this.fight.i++;
+      this.fx.push({ type: 'intent' });
+    }
+
+    endTurn() {
+      if (this.state !== 'playing' || this.pending) return;
+      this.curseTick();
+      this.committeeTick('end');
+      if (this.act === 3) {
+        if (this.fight) { this.fightEndTurn(); this.discard.push(...this.hand); this.hand = []; this.next = 'turn'; return this.advance(); }
+        return this.closeMeeting();
+      }
+      this.upkeep();
+      if (this.fight) this.fightEndTurn();
+      this.turn++;
+      this.actTurn++;
+      this.year = 1 + Math.floor(this.turn / 4) + (this.act >= 2 ? 10 : 0);
+      this.next = 'turn';
+      if (this.fight) return this.advance();
+      this.spawnScheduled(this.actTurn);
+      if (this.act === 1 && this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) {
+        this.bossIntro('elder');
+        return this.advance();
+      }
+      if (this.act === 2 && (this.progress >= C().act2.progressForKing || this.actTurn >= C().act2.maxTurns)) {
+        this.bossIntro('collector');
+        return this.advance();
+      }
+      if (this.rng() < C().eventChance) this.offerEvent();
+      if (this.actTurn % C().rewardEvery === 0) this.offerReward();
+      this.advance();
+    }
+
+    offerEvent() {
+      const pool = GP.EVENTS.filter((e) => e.acts.includes(this.act) && !(this.seenEvents || []).includes(e.key));
+      if (!pool.length) return;
+      const e = this.pick(pool);
+      (this.seenEvents = this.seenEvents || []).push(e.key);
+      this.push({ type: 'event', key: e.key, title: e.title, text: e.text, options: e.options.map((o, i) => i) });
+    }
+    eventBlocked(key, i) { const o = GP.EVENTS.find((e) => e.key === key).options[i]; return o.req ? o.req(this) : null; }
+
+    upkeep() {
+      const eaters = 1 + this.followers.length;
+      this.res.grain -= eaters;
+      if (this.buildings.field) { this.res.grain += 3 * this.buildings.field; this.float(`+${3 * this.buildings.field} grain`, 'field', '#e8d27a'); }
+      // followers do their own thing
+      for (const f of this.followers) {
+        const r = this.zeal ? 0 : this.rng();
+        if (r < 0.55) {
+          if (f.type === 'craftsman' && this.buildings.workshop && this.rng() < 0.5) { f.doing = 'work on the Grail'; this.addProgress(1); }
+          else if (f.type === 'craftsman') { f.doing = 'fix things'; this.res.coin += 1; }
+          else if (this.rng() < 0.6) { f.doing = 'farm'; this.res.grain += 2; }
+          else { f.doing = 'chop'; this.res.timber += 1; }
+        } else if (r < 0.8) f.doing = 'nap';
+        else {
+          const odd = [
+            ['gamble', () => { if (this.res.coin) { this.res.coin--; this.say(`${f.name} gambled away a coin.`, 'd'); } }],
+            ['drink', () => { if (this.res.grain > 0) { this.res.grain--; this.say(`${f.name} turned a grain ration into a "drink".`, 'd'); } }],
+            ['sing', () => this.say(`${f.name} composed a ballad about the cup. It rhymes "Grail" with "Grail".`, 'd')],
+            ['goose', () => this.say(`${f.name} wrestled a goose. Nobody won.`, 'd')],
+            ['stare', () => { if (this.rng() < 0.3) { this.vision++; this.say(`${f.name} stared at the sky and also saw the cup. +1 vision.`, 'good'); } }],
+          ];
+          const [k, fn] = this.pick(odd);
+          f.doing = k;
+          fn();
         }
       }
-      const entry = { day: this.day, title, text, kind: d.kind };
-      this.decreesSeen.push(entry);
-      this.say(`${title}: ${text}`, 'decree');
-      this.emit({ type: 'decree' });
-      return entry;
+      this.zeal = false;
+      if (this.res.grain < 0) {
+        this.res.grain = 0;
+        if (this.followers.length) {
+          const f = this.followers.splice(Math.floor(this.rng() * this.followers.length), 1)[0];
+          this.say(`Hunger. ${f.name} went home, muttering about cups.`, 'bad');
+          this.fx.push({ type: 'leave', id: f.id });
+          this.hurt(2, 'Losing a follower');
+        } else {
+          this.hurt(3, 'Hunger');
+        }
+      }
+      this.founder.age = 30 + this.year;
     }
 
-    win(q) {
-      this.state = 'won';
-      const quality = Math.round(q * 10) / 10;
-      const rt = this.redTape();
-      this.result = { won: true, quality, daysLeft: this.patience, redTape: rt, score: Math.round(quality * 100 + this.patience * 50 - rt * 5) };
-      this.say('The Holy Grail is presented to the King. He asks if it comes in blue.', 'good');
-      this.emit({ type: 'win' });
+    offerReward() {
+      const pool = GP.REWARD_POOL[this.act].slice();
+      const opts = [];
+      while (opts.length < 3 && pool.length) opts.push(pool.splice(Math.floor(this.rng() * pool.length), 1)[0]);
+      this.push({ type: 'reward', options: opts, title: this.act === 3 ? 'Career Development' : 'A New Idea', text: 'Add one card to your deck, or skip.' });
     }
 
-    lose() {
-      this.state = 'lost';
-      const parts = ['bowl', 'stem', 'approval'].filter((p) => this.stations[p].made > 0).length;
-      this.result = { won: false, parts, redTape: this.redTape(), day: this.day };
-      this.say('Royal Patience has run out. You are escorted to the dungeon, which also has a waiting list.', 'bad');
-      this.emit({ type: 'lose' });
+    // Answer a pending prompt. i: option index (or -1 to skip a reward); for 'remove', a card id.
+    choose(i) {
+      const p = this.pending;
+      if (!p) return;
+      if (p.type === 'event' && i >= 0 && this.eventBlocked(p.key, i)) return this.eventBlocked(p.key, i);
+      this.pending = null;
+      if (p.type === 'reward') { if (i >= 0 && p.options[i]) this.addCard(p.options[i]); }
+      else if (p.type === 'event') { const e = GP.EVENTS.find((x) => x.key === p.key); const o = e.options[i]; this.say(`${e.title}: ${o.label}.`, 'story'); o.go(this); }
+      else if (p.type === 'remove') { if (i >= 0) this.removeCard(i); }
+      else if (p.type === 'seizure') { this.choice = p.options[i]; this.enterOffice(); }
+      else if (p.type === 'story') {
+        if (p.id === 'village') this.enterVillage();
+        else if (p.id === 'herald') this.seize();
+        else if (p.id && p.id.startsWith('boss:')) this.startFight(p.id.slice(5));
+      }
+      this.advance();
+      return null;
+    }
+
+    enterVillage() {
+      this.act = 2;
+      this.actTurn = 0;
+      this.year += 10;
+      this.founder.age = 30 + this.year;
+      this.res.coin += 2;
+      this.addCard('buildWorkshop');
+      this.addCard('buildField');
+      for (const f of this.followers) f.doing = 'settle';
+      // the village grows a little on its own over ten years
+      this.buildings.hut++;
+      this.addFollower('peasant', 'was born in the village and has never known a sane leader.');
+      this.say('The hut is now a village. Nobody remembers voting for this.', 'story');
+      this.fx.push({ type: 'act', act: 2 });
+      this.spawnScheduled(0);
+      this.next = 'turn';
+    }
+
+    cardValue(c) {
+      const d = GP.CARDS[c.key];
+      return (d.valuable ? 3 : 0) + ({ rare: 2, common: 1, basic: 0, special: -5, curse: -20 }[d.tier] || 0) + (c.key === 'dream' ? 0.5 : 0) + this.rng() * 0.1;
+    }
+    seize() {
+      const owned = this.deck.slice().sort((a, b) => this.cardValue(b) - this.cardValue(a));
+      this.seized = owned.slice(0, 2).map((c) => c.key);
+      const ids = new Set(owned.slice(0, 2).map((c) => c.id));
+      this.deck = this.deck.filter((c) => !ids.has(c.id));
+      this.credit = Math.min(45, 20 + 3 * this.vision);
+      this.say(`The Crown seized ${this.seized.map((k) => GP.CARDS[k].name).join(' and ')}. Your credit for the Grail drops to ${this.credit}%.`, 'bad');
+      this.fx.push({ type: 'seize' });
+      this.push({ type: 'seizure', options: ['sign', 'protest', 'hide'], seized: this.seized.slice(), title: 'The Acquisition',
+        text: `His Majesty's men take the Workshop, the plans, and your two best cards. History will now credit you with ${this.credit}% of the idea, rounded down. How does ${this.founder.name} respond?` });
+    }
+
+    enterOffice() {
+      const ch = this.choice;
+      this.favour = 3;
+      this.patience = C().patience;
+      if (ch === 'sign') { this.favour += 3; this.patience += 2; }
+      if (ch === 'protest') { this.credit = Math.min(100, this.credit + 15); this.favour -= 2; this.patience -= 2; }
+      this.act = 3;
+      this.actTurn = 0;
+      this.year += 6;
+      const heirName = this.pick(GP.NAMES.filter((n) => n !== 'Odo'));
+      this.heir = { name: heirName, age: 19 };
+      // the heir inherits the family deck, translated into office life
+      const village = this.deck.slice();
+      this.deck = []; this.drawPile = []; this.discard = []; this.hand = []; this.exhausted = [];
+      const translated = [];
+      for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { this.addCard(o, true); translated.push(o); } }
+      for (const k of GP.STARTER.office) this.addCard(k, true);
+      if (ch === 'hide') this.addCard('original', true);
+      // committees: the King absorbs the village's rivals; yours become office bodies
+      const kept = [];
+      for (const c of this.yours()) { const to = GP.COMMITTEES[c.key].office || c.key; if (!kept.includes(to)) kept.push(to); }
+      this.committees = [];
+      for (const k of kept) this.committees.push({ id: this.nextId++, key: k, side: 'you', hp: 0, maxHp: 0, t: 0 });
+      if (kept.length) this.say(`The family's committees carry on in the office: ${kept.map((k) => GP.COMMITTEES[k].name).join(', ')}.`, 'good');
+      this.say(`${this.founder.name} died at ${this.founder.age}, still drawing cups in the air. ${heirName}, aged 19, is hired as Junior Under-Clerk of the Royal Grail Initiative.`, 'story');
+      this.fx.push({ type: 'act', act: 3 });
+      const counts = {};
+      for (const k of translated) counts[k] = (counts[k] || 0) + 1;
+      const list = Object.entries(counts).map(([k, n]) => `${GP.CARDS[k].name}${n > 1 ? ' ×' + n : ''}`).join(', ');
+      this.next = 'turn';
+      this.push({ type: 'story', id: 'office', title: 'The Royal Grail Initiative',
+        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling.` });
+    }
+
+    // ---------- office ----------
+    openMeeting() {
+      this.meeting++;
+      this.agenda = [];
+      for (const d of this.deferred) {
+        this.agenda.push({ id: this.nextId++, key: d.key, sev: d.sev + (this.has('wgwg') ? 0 : 1), by: GP.CHANGES[d.key].by, title: 'Working Group Report: ' + GP.CHANGES[d.key].title, back: true });
+      }
+      this.deferred = [];
+      const n = GP.AGENDA_SIZE[this.meeting - 1] || 2;
+      for (let i = 0; i < n; i++) { const k = this.pickChange(); if (k) this.agenda.push(this.makeCR(k)); }
+      this.spawnScheduled(this.meeting);
+      this.committeeTick('meeting');
+      this.say(`Meeting ${this.meeting} of ${C().meetings}. Agenda: ${this.agenda.map((a) => a.title).join('; ') || 'biscuits'}.`, 'story');
+    }
+    pickChange() {
+      const taken = new Set([...this.muts.map((m) => m.key), ...this.refused, ...this.agenda.map((a) => a.key), ...this.deferred.map((d) => d.key)]);
+      const pool = Object.keys(GP.CHANGES).filter((k) => !taken.has(k) && GP.CHANGES[k].min <= Math.max(1, this.meeting) && (!GP.CHANGES[k].needs || this.muts.some((m) => m.key === GP.CHANGES[k].needs)));
+      if (!pool.length) return null;
+      // the newest, boldest ideas get priority
+      const weights = pool.map((k) => 1 + GP.CHANGES[k].min);
+      let r = this.rng() * weights.reduce((a, b) => a + b, 0), j = 0;
+      while (r > weights[j]) r -= weights[j++];
+      return pool[j];
+    }
+    makeCR(k) { return { id: this.nextId++, key: k, sev: GP.CHANGES[k].sev, by: GP.CHANGES[k].by, title: GP.CHANGES[k].title }; }
+    resolveCR(cr, how, noGrudge) {
+      if (!cr) return;
+      this.agenda = this.agenda.filter((a) => a !== cr);
+      const who = GP.RIVALS[cr.by].name;
+      if (how === 'accepted') this.applyMutation(cr);
+      else if (how === 'refused') {
+        this.refused.push(cr.key); this.stats.refused++; this.float('Refused', 'table', '#ff9b8a');
+        this.say(`Refused: ${cr.title}.`);
+        if (!noGrudge && this.rng() < C().grudgeChance) this.addCurse('grudge', `${who} writes your name in a small book.`);
+      }
+      else if (how === 'deferred') { this.deferred.push({ key: cr.key, sev: cr.sev }); this.stats.deferred++; this.say(`${cr.title} goes to a Working Group. It will be back, and bigger.`); this.float('Deferred', 'table', '#d0c0ff'); }
+      this.fx.push({ type: 'cr', how, key: cr.key });
+    }
+    applyMutation(cr, silent) {
+      const ch = GP.CHANGES[cr.key];
+      this.muts.push({ key: cr.key, sev: cr.sev });
+      if (ch.credit) this.credit = Math.max(0, this.credit + ch.credit);
+      if (silent) this.stats.silent++; else this.stats.accepted++;
+      this.say(`${silent ? 'Passed in silence' : 'Accepted'}: ${cr.title}. The Grail is now ${GP.grailName(this.muts)}.`, 'bad');
+      this.float('The Grail changes...', 'vision', '#ffd27a');
+      this.fx.push({ type: 'mutate', key: cr.key });
+    }
+    undoMutation() {
+      const m = this.muts.pop();
+      if (!m) return;
+      this.refused.push(m.key);
+      this.say(`The Original Sketch is unrolled. Everyone goes quiet. The ${m.key} change is reversed.`, 'good');
+      this.fx.push({ type: 'mutate', key: m.key, undo: true });
+      this.float('Restored!', 'vision', '#9be07a');
+    }
+    drift() { return this.muts.reduce((a, m) => a + m.sev, 0); }
+    closeMeeting() {
+      for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+      const passive = 1 + this.clerks;
+      this.addProgress(passive);
+      this.patience -= 1;
+      this.year += 2;
+      if (this.heir) this.heir.age += 2;
+      this.discard.push(...this.hand);
+      this.hand = [];
+      if (this.patience <= 0) return this.finish('shed');
+      if (this.resolve <= 0) return this.breakdown();
+      this.next = 'turn';
+      if (this.meeting >= C().meetings) { this.bossIntro('chancellor'); return this.advance(); }
+      this.offerEvent();
+      this.offerReward();
+      this.advance();
+    }
+
+    finish(force) {
+      let spare = 0;
+      if (!force && this.progress < C().progressNeeded) {
+        spare = Math.ceil((C().progressNeeded - this.progress) / 2);
+        this.muts.push({ key: 'spare', sev: spare });
+        this.say('The Grail is not finished, so the committee finishes it with whatever was in the cupboard.', 'bad');
+      }
+      const drift = this.drift();
+      let kind = force || (drift <= C().driftForgiven ? (this.credit >= C().stolenBelow ? 'true' : 'stolen') : 'committee');
+      const name = force === 'broken' ? 'nothing but a very good bowl' : force === 'shed' ? 'a small, wonky, honest Grail' : drift <= C().driftForgiven ? 'the Holy Grail' + (this.muts.length ? ' (with a few committee touches)' : '') : GP.grailName(this.muts);
+      let text = GP.ENDINGS[kind].text;
+      if (kind === 'committee') {
+        text = `After ${this.meeting} meetings, ${this.stats.accepted + this.stats.silent} accepted changes and one Grand Unveiling, the cloth is pulled away to reveal ${GP.grailName(this.muts)}.` +
+          (this.muts.some((m) => m.key === 'spare') ? ' Parts of it are clearly a cupboard.' : '') +
+          (this.credit >= C().stolenBelow ? ` And history gives you the credit. All of it. Your family name is now a word that means "${GP.grailName(this.muts).replace(/^an? /, '').toLowerCase()}".` : ' Mercifully, the King takes the credit.');
+      }
+      this.state = 'ended';
+      this.result = { kind, title: GP.ENDINGS[kind].title, name, text, drift, credit: this.credit, year: this.year };
+      this.say(`${GP.ENDINGS[kind].title}: ${name}.`, 'story');
+      this.fx.push({ type: 'end', kind });
+    }
+
+    // Short "what now" line for the HUD.
+    goal() {
+      if (this.state === 'ended') return 'The saga is over. Start a new one?';
+      if (this.fight) {
+        const b = GP.BOSSES[this.fight.key], it = this.intent();
+        const what = it.type === 'attack' ? `attack for ${it.n} (block with 🛡)` : it.type === 'curse' ? `add ${it.n} ${GP.CARDS[it.key].name} to your deck` : it.type === 'drain' ? `take ${it.n >= 99 ? 'all your' : it.n} ${it.res}` : 'raise a change request';
+        return `${b.name} (${Math.max(0, this.fight.hp)}/${this.fight.maxHp}). Next turn they will ${what}: "${it.text}". Hit back with ⚔ cards.`;
+      }
+      const c = C();
+      if (this.act === 1) return `Exile. Gather ${c.act1.followers} followers (${this.followers.length}/${c.act1.followers}) and ${c.act1.vision} Vision (${Math.min(this.vision, c.act1.vision)}/${c.act1.vision}). Everyone eats 1 grain a season.`;
+      if (this.act === 2) {
+        if (!this.buildings.workshop) return 'Village. Build the Grail Workshop (4 timber, 2 coin), then Hammer at It.';
+        return `Village. Grail work ${this.progress}/${c.progressNeeded}. At ${c.act2.progressForKing}, the King will notice. (He notices after ${c.act2.maxTurns} seasons anyway.)`;
+      }
+      return `Office, meeting ${this.meeting}/${c.meetings}. Answer the agenda with cards. Anything left unanswered passes in silence.`;
     }
   }
 
-  GP.Game = Game;
+  GP.Saga = Saga;
 })(typeof window !== 'undefined' ? window : globalThis);
