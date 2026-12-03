@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.3**: a thin, playable version of the whole story (about 15 minutes), placeholder pixel art.
+This is **prototype v0.4**: the whole story as a roguelike deckbuilder (about 20 to 25 minutes), with placeholder pixel art.
 
 ## Play
 
@@ -25,7 +25,10 @@ Every decision is a card. You draw 5 a turn and spend energy to play them; the s
 - **The Acquisition.** When the Grail is half made, a herald arrives. The King seizes your two best cards and most of the credit. You respond with a card: sign, protest, or hide the original sketch.
 - **Act III, The Office.** Odo dies; the heir joins the Royal Grail Initiative as Junior Under-Clerk. Their office deck is the family deck translated (Forage becomes Lunch with a Rival, Rant becomes Object, Ask the Elder becomes Cite Precedent, and so on). Each of the 5 meetings brings change requests from the King's experts. Answer them with cards: Object, Nod Along, Refer to a Working Group, Cite Precedent. **Anything left unanswered passes in silence.**
 - **Scope Drift.** Each accepted change rewrites the Grail, live, on the Master Plan: wood, a handle, a lid, no jewels, the royal crest, bucket-sized, legs, and finally "more horse".
-- **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) or The Shed (refuse so much that the King cancels the project).
+- **Resolve and bosses.** Resolve is your health. Each act ends with a boss who shows what they will do next turn: the Village Elder, the Royal Tax Collector, and the Lord Chancellor at the Grand Unveiling. Cards carry ⚔ (argue) and 🛡 (composure) values on top of their normal effect. Run out of resolve and the dream fades.
+- **Curses.** Hangover, Gossip, Debt, Plague Rat, Paperwork, Grudge and Doubt clog your hand, and several hurt you if they are still in hand at the end of a turn. Risky cards (Tavern Bet, Moonshine, Borrow from the Abbey, Leak to the Town Crier) pay now and curse you later. Refused rivals may slip you a Grudge. Curses follow the family into the office.
+- **Events.** Random events between seasons and between meetings, each a choice: a wandering monk, rats, the Goose Uprising, a relic seller, a hedge witch, a royal audit, a vacancy. Some let you remove cards from your deck.
+- **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) The Shed (refuse so much that the King cancels the project), or The Dream Fades (run out of resolve).
 
 Controls: click a card to play it (or drag it into the scene); cards that target an agenda item go onto that item. Keys: 1 to 9 play a card, E ends the turn, Esc cancels.
 

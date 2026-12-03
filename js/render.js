@@ -58,7 +58,7 @@
 
   const ANCHOR = {
     forest: [830, 270], road: [70, 300], sky: [480, 120], vision: [480, 120], center: [480, 250],
-    village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 270], throne: [870, 230], hut: [250, 270],
+    boss: [760, 230], village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 270], throne: [870, 230], hut: [250, 270],
   };
 
   class Renderer {
@@ -103,6 +103,9 @@
         else if (e.type === 'herald') this.herald = { x: -30 };
         else if (e.type === 'act') { this.actors.clear(); this.flash = 1; }
         else if (e.type === 'play' && GP.sfx) GP.sfx('play');
+        else if (e.type === 'hit') this.shake = 0.35;
+        else if (e.type === 'hurt') { this.hurtFlash = 0.5; if (GP.sfx) GP.sfx('bad'); }
+        else if (e.type === 'curse') this.curseFlash = 0.6;
       }
     }
 
@@ -150,11 +153,17 @@
       this.stepActors(dt);
       for (const k in this.pop) this.pop[k] = Math.max(0, this.pop[k] - dt * 1.5);
       this.flash = Math.max(0, this.flash - dt * 0.8);
+      this.shake = Math.max(0, (this.shake || 0) - dt);
+      this.hurtFlash = Math.max(0, (this.hurtFlash || 0) - dt);
+      this.curseFlash = Math.max(0, (this.curseFlash || 0) - dt);
       const ctx = this.ctx;
       ctx.clearRect(0, 0, W, H);
       if (g.act === 3) this.drawOffice(); else this.drawOutdoors();
+      if (g.fight) this.drawBoss();
+      if (this.hurtFlash > 0) { ctx.fillStyle = `rgba(200,30,30,${this.hurtFlash * 0.4})`; ctx.fillRect(0, 0, W, H); }
+      if (this.curseFlash > 0) { ctx.fillStyle = `rgba(110,40,150,${this.curseFlash * 0.35})`; ctx.fillRect(0, 0, W, H); }
       // floating texts
-      ctx.font = '20px VT323, monospace';
+      ctx.font = 'bold 17px Alegreya, Georgia, serif';
       ctx.textAlign = 'center';
       this.floats = this.floats.filter((f) => (f.t += dt) < 2.2);
       for (const f of this.floats) {
@@ -276,7 +285,7 @@
         for (let i = 0; i < 4; i++) { const k = (this.t * 0.6 + i / 4) % 1; ctx.fillRect(x + 30 + Math.sin(k * 6) * 6, y - 80 - k * 60, 10 + k * 10, 8); }
         // royal banner once the King has it
         if (seized || this.herald) { ctx.fillStyle = '#8a6a3c'; ctx.fillRect(x - 60, y - 110, 3, 60); ctx.fillStyle = '#b3262e'; ctx.fillRect(x - 57, y - 110, 26, 18); ctx.fillStyle = '#f2c230'; ctx.fillRect(x - 50, y - 106, 10, 3); }
-        ctx.font = '16px VT323, monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff3d2';
+        ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff3d2';
         ctx.fillText(`Grail work ${g.progress}/${GP.CONFIG.progressNeeded}`, x, y + 16);
       }
     }
@@ -284,7 +293,7 @@
     drawActors() {
       const ctx = this.ctx;
       const list = [...this.actors.values()].sort((a, b) => a.y - b.y);
-      ctx.font = '16px VT323, monospace'; ctx.textAlign = 'center';
+      ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center';
       for (const a of list) {
         const spr = GP.sprite(a.type, 3);
         const hop = a.walking ? Math.abs(Math.sin(this.t * 10 + a.x)) * 3 : 0;
@@ -315,6 +324,36 @@
       if (h.x >= 330) this.bubble(h.x, 270, 'By order of the King!');
     }
 
+    drawBoss() {
+      const ctx = this.ctx, g = this.g, f = g.fight, b = GP.BOSSES[f.key];
+      const x = g.act === 3 ? 730 : 760, y = g.act === 3 ? 396 : 370;
+      const sx = this.shake > 0 ? Math.sin(this.t * 80) * 6 * this.shake : 0;
+      const spr = GP.sprite(b.sprite, 7);
+      ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.ellipse(x, y, 40, 8, 0, 0, 7); ctx.fill(); ctx.restore();
+      ctx.save(); ctx.translate(x + sx, y); ctx.scale(-1, 1);
+      ctx.drawImage(spr, -spr.width / 2, -spr.height + Math.sin(this.t * 2) * 2);
+      ctx.restore();
+      // name, bar, intent
+      const top = y - spr.height - 54;
+      ctx.textAlign = 'center';
+      ctx.font = "27px 'Jacquarda Bastarda 9', serif";
+      ctx.fillStyle = '#000'; ctx.fillText(b.name, x + 1, top + 1); ctx.fillStyle = '#f6e7c1'; ctx.fillText(b.name, x, top);
+      const bw = 150, pct = Math.max(0, f.hp) / f.maxHp;
+      ctx.fillStyle = '#2a1208'; ctx.fillRect(x - bw / 2 - 2, top + 6, bw + 4, 14);
+      ctx.fillStyle = '#5a1a1a'; ctx.fillRect(x - bw / 2, top + 8, bw, 10);
+      ctx.fillStyle = '#d23b3b'; ctx.fillRect(x - bw / 2, top + 8, bw * pct, 10);
+      ctx.font = "bold 13px Alegreya, Georgia, serif"; ctx.fillStyle = '#fff'; ctx.fillText(`${Math.max(0, f.hp)} / ${f.maxHp}`, x, top + 18);
+      const it = g.intent();
+      const label = it.type === 'attack' ? `⚔ ${it.n}` : it.type === 'curse' ? `+${it.n} ${GP.CARDS[it.key].name}` : it.type === 'drain' ? `-${it.n >= 99 ? 'all' : it.n} ${it.res}` : '📜 change!';
+      ctx.font = "bold 16px Alegreya, Georgia, serif";
+      const w = ctx.measureText(label).width + 20;
+      const iy = top + 26 + Math.sin(this.t * 3) * 2;
+      ctx.fillStyle = it.type === 'attack' ? '#8a1a1a' : it.type === 'curse' ? '#4a2066' : '#6a4a12';
+      ctx.fillRect(x - w / 2, iy, w, 22);
+      ctx.strokeStyle = '#d9b15a'; ctx.lineWidth = 2; ctx.strokeRect(x - w / 2, iy, w, 22);
+      ctx.fillStyle = '#fff3d2'; ctx.fillText(label, x, iy + 16);
+    }
+
     drawOffice() {
       const ctx = this.ctx, g = this.g;
       // panelled wall and floor
@@ -329,11 +368,11 @@
       const px = 330, py = 18, pw = 300, ph = 230;
       ctx.fillStyle = '#c8931a'; ctx.fillRect(px - 8, py - 8, pw + 16, ph + 16);
       ctx.fillStyle = '#f3e6c8'; ctx.fillRect(px, py, pw, ph);
-      ctx.fillStyle = '#7a6650'; ctx.font = '18px VT323, monospace'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#7a6650'; ctx.font = 'bold 15px Alegreya, Georgia, serif'; ctx.textAlign = 'center';
       ctx.fillText('MASTER PLAN, rev. ' + (g.muts.length + 1), px + pw / 2, py + 20);
       GP.drawGrail(ctx, px + pw / 2 + 10, py + 170, 5, g.muts);
       // margin scribbles: one per accepted change
-      ctx.fillStyle = '#b3262e'; ctx.font = '15px VT323, monospace';
+      ctx.fillStyle = '#b3262e'; ctx.font = 'bold 12px Alegreya, Georgia, serif';
       g.muts.slice(-4).forEach((m, i) => { ctx.textAlign = i % 2 ? 'right' : 'left'; ctx.fillText('+' + m.key + '!', i % 2 ? px + pw - 6 : px + 6, py + 60 + Math.floor(i / 2) * 60); });
       if (this.flash > 0) { ctx.save(); ctx.globalAlpha = this.flash * 0.5; ctx.fillStyle = '#fff'; ctx.fillRect(px, py, pw, ph); ctx.restore(); }
       // throne and King
@@ -359,7 +398,7 @@
       // the heir, front and centre
       const heir = GP.sprite('clerk', 4); const hx = 480, hy = 392;
       ctx.drawImage(heir, hx - heir.width / 2, hy - heir.height);
-      ctx.font = '16px VT323, monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff3d2';
+      ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff3d2';
       if (g.heir) ctx.fillText(`${g.heir.name}, Junior Under-Clerk`, hx + 120, hy - 8);
     }
   }

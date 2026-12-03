@@ -59,6 +59,12 @@
       this.pending = null;
       this.log = [];
       this.fx = [];
+      this.resolve = C().resolve;
+      this.guard = 0;
+      this.fight = null;
+      this.bonusHours = 0;
+      this.queue = [];
+      this.next = null;
       this.stats = { cardsPlayed: 0, accepted: 0, refused: 0, deferred: 0, silent: 0 };
       this.deck = []; // all owned cards
       this.drawPile = [];
@@ -114,6 +120,62 @@
       if (!silent) this.say(`New card: ${GP.CARDS[key].name}.`);
       return c;
     }
+    addCurse(key, why) {
+      this.addCard(key, true);
+      this.say(`${why ? why + ' ' : ''}Added to your deck: ${GP.CARDS[key].name}.`, 'bad');
+      this.float('+' + GP.CARDS[key].name, 'center', '#c58cff');
+      this.fx.push({ type: 'curse', key });
+    }
+    removeCard(id) {
+      const c = this.deck.find((x) => x.id === id);
+      if (!c) return;
+      for (const k of ['deck', 'drawPile', 'discard', 'hand']) this[k] = this[k].filter((x) => x.id !== id);
+      this.say(`Removed from your deck: ${GP.CARDS[c.key].name}.`, 'good');
+    }
+    removeCurse() {
+      const c = this.deck.find((x) => GP.CARDS[x.key].kind === 'curse');
+      if (c) this.removeCard(c.id);
+    }
+    askRemove(text) {
+      this.queue.unshift({ type: 'remove', title: 'Remove a Card', text, options: this.deck.map((c) => c.id) });
+      this.advance();
+    }
+    hurt(n, why) {
+      if (n <= 0) return;
+      this.resolve -= n;
+      this.float(`-${n} resolve`, this.fight ? 'boss' : 'center', '#ff7a6a');
+      if (why) this.say(`${why}: -${n} resolve.`, 'd');
+      this.fx.push({ type: 'hurt' });
+    }
+    heal(n) {
+      this.resolve = Math.min(C().resolve, this.resolve + n);
+      this.float(`+${n} resolve`, 'center', '#9be07a');
+    }
+    // curses still in hand at the end of a turn
+    curseTick() {
+      for (const c of this.hand.slice()) { const d = GP.CARDS[c.key]; if (d.endInHand) d.endInHand(this); }
+    }
+    // pending prompts are queued; when the queue empties, `next` says what happens
+    push(p) { this.queue.push(p); }
+    advance() {
+      if (this.pending || this.state !== 'playing') return;
+      if (this.resolve <= 0) return this.breakdown();
+      if (this.queue.length) { this.pending = this.queue.shift(); return; }
+      const n = this.next;
+      this.next = null;
+      if (n === 'turn') this.startTurn();
+      else if (n) this[n]();
+    }
+    breakdown() {
+      if (this.act === 3) {
+        // the heir cracks at the unveiling: the Chancellor takes the credit
+        this.credit = 0;
+        this.say('You crack. The Lord Chancellor unveils the Grail himself and thanks his own vision.', 'bad');
+        this.fight = null;
+        return this.finish();
+      }
+      this.finish('broken');
+    }
     drawCards(n) {
       for (let i = 0; i < n; i++) {
         if (!this.drawPile.length) {
@@ -132,12 +194,13 @@
     pick(arr) { return arr[Math.floor(this.rng() * arr.length)]; }
 
     // ---------- turn flow ----------
-    maxEnergy() { if (this.act === 3) return C().hours; return C().energy + (this.act === 2 && this.followers.length >= 5 ? 1 : 0); }
+    maxEnergy() { if (this.act === 3) return C().hours + this.bonusHours; return C().energy + (this.act === 2 && this.followers.length >= 5 ? 1 : 0); }
     startTurn() {
       this.discard.push(...this.hand);
       this.hand = [];
       this.energy = this.maxEnergy();
-      if (this.act === 3) this.openMeeting();
+      this.guard = 0;
+      if (this.act === 3 && !this.fight) this.openMeeting();
       this.drawCards(C().handSize);
     }
 
@@ -146,6 +209,7 @@
       const c = this.hand.find((x) => x.id === cardId);
       if (!c) return 'Not in hand.';
       const d = GP.CARDS[c.key];
+      if (d.cost == null) return 'This card cannot be played. It just sits there.';
       if (d.cost > this.energy) return this.act === 3 ? 'Not enough hours left in this meeting.' : 'Not enough energy this season.';
       const target = targetId != null ? this.agenda.find((x) => x.id === targetId) : null;
       if (d.req) return d.req(this, target);
@@ -167,31 +231,101 @@
       this.fx.push({ type: 'play', key: c.key });
       const target = targetId != null ? this.agenda.find((x) => x.id === targetId) : null;
       d.play(this, target);
+      if (this.fight) {
+        if (d.hit) { this.fight.hp -= d.hit; this.float(`-${d.hit} ${this.fight.key === 'elder' ? 'doubt' : 'resolve'}`, 'boss', '#ffd27a'); this.fx.push({ type: 'hit' }); }
+        if (d.guard) { this.guard += d.guard; this.float(`+${d.guard} composure`, 'center', '#9fd0ff'); }
+        if (this.fight.hp <= 0) this.winFight();
+      }
       return null;
+    }
+
+    // ---------- bosses ----------
+    intent() { if (!this.fight) return null; const b = GP.BOSSES[this.fight.key]; return b.intents[this.fight.i % b.intents.length]; }
+    bossIntro(key) {
+      const b = GP.BOSSES[key];
+      this.push({ type: 'story', id: 'boss:' + key, title: `${b.name}, ${b.sub}`, text: b.intro + '\n\nYou can see what they will do next turn. Cards hit with ⚔ and block with 🛡.' });
+      this.fx.push({ type: 'boss', key });
+    }
+    startFight(key) {
+      const b = GP.BOSSES[key];
+      this.fight = { key, hp: b.hp, maxHp: b.hp, i: 0 };
+      this.say(`${b.name} arrives, ${b.sub}`, 'story');
+      if (this.act === 3) { this.agenda = []; }
+      this.next = 'turn';
+    }
+    winFight() {
+      const key = this.fight.key;
+      this.fight = null;
+      this.guard = 0;
+      this.discard.push(...this.hand);
+      this.hand = [];
+      this.stats.bosses = (this.stats.bosses || 0) + 1;
+      this.say(`You beat ${GP.BOSSES[key].name}.`, 'good');
+      this.fx.push({ type: 'bosswin', key });
+      if (key === 'elder') {
+        this.heal(8);
+        this.push({ type: 'story', id: 'village', title: 'The Hut Becomes a Village',
+          text: `The Elder storms off, muttering. Two of your old neighbours stay behind to listen.\n\nTen winters pass. ${this.founder.name}'s followers have children, the children have opinions, and somebody builds a fence. It is a village now, and villages need a Grail Workshop.\n\nNew cards: Build the Grail Workshop, Plough a Field.` });
+      } else if (key === 'collector') {
+        this.heal(8);
+        const why = this.progress >= C().act2.progressForKing ? 'The Tax Collector leaves, but his report about your marvellous half-a-cup reaches the Court.' : 'The Tax Collector leaves, and his report about a mad village building a holy cup reaches the Court.';
+        this.push({ type: 'story', id: 'herald', title: 'A Herald Arrives',
+          text: `${why}\n\nA herald unrolls a very long scroll. "By order of His Majesty, the Grail is hereby a Royal Initiative. Your idea has been graciously Acquired. Thank you for your service."` });
+        this.fx.push({ type: 'herald' });
+      } else {
+        for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+        this.next = 'finish';
+      }
+      this.advance();
+    }
+    fightEndTurn() {
+      const b = GP.BOSSES[this.fight.key];
+      const it = this.intent();
+      // agenda items the Chancellor raised last turn pass in silence now
+      if (this.act === 3) for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+      if (it.type === 'attack') { const dmg = Math.max(0, it.n - this.guard); this.hurt(dmg, `${b.name}: ${it.text}`); if (dmg < it.n) this.float(`blocked ${it.n - dmg}`, 'center', '#9fd0ff'); }
+      else if (it.type === 'curse') for (let i = 0; i < it.n; i++) this.addCurse(it.key, i ? '' : `${b.name}: ${it.text}.`);
+      else if (it.type === 'drain') { const lost = Math.min(this.res[it.res], it.n); this.res[it.res] -= lost; this.say(`${b.name}: ${it.text} (-${lost} ${it.res}).`, 'bad'); this.float(`-${lost} ${it.res}`, 'boss', '#ff9b8a'); }
+      else if (it.type === 'cr') { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${b.name}: ${it.text}: ${GP.CHANGES[k].title}. Answer it next turn or it passes.`, 'bad'); } }
+      this.fight.i++;
+      this.fx.push({ type: 'intent' });
     }
 
     endTurn() {
       if (this.state !== 'playing' || this.pending) return;
-      if (this.act === 3) return this.closeMeeting();
+      this.curseTick();
+      if (this.act === 3) {
+        if (this.fight) { this.fightEndTurn(); this.discard.push(...this.hand); this.hand = []; this.next = 'turn'; return this.advance(); }
+        return this.closeMeeting();
+      }
       this.upkeep();
+      if (this.fight) this.fightEndTurn();
       this.turn++;
       this.actTurn++;
       this.year = 1 + Math.floor(this.turn / 4) + (this.act >= 2 ? 10 : 0);
+      this.next = 'turn';
+      if (this.fight) return this.advance();
       if (this.act === 1 && this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) {
-        this.pending = { type: 'story', id: 'village', title: 'The Hut Becomes a Village',
-          text: `Ten winters pass. ${this.founder.name}'s followers have children, the children have opinions, and somebody builds a fence. It is a village now, and villages need a Grail Workshop.\n\nNew cards: Build the Grail Workshop, Plough a Field.` };
-        return;
+        this.bossIntro('elder');
+        return this.advance();
       }
       if (this.act === 2 && (this.progress >= C().act2.progressForKing || this.actTurn >= C().act2.maxTurns)) {
-        const why = this.progress >= C().act2.progressForKing ? 'Word of your marvellous half-a-cup has reached the Court.' : 'Rumours of a mad village building a holy cup have reached the Court.';
-        this.pending = { type: 'story', id: 'herald', title: 'A Herald Arrives',
-          text: `${why}\n\nA herald unrolls a very long scroll. "By order of His Majesty, the Grail is hereby a Royal Initiative. Your idea has been graciously Acquired. Thank you for your service."` };
-        this.fx.push({ type: 'herald' });
-        return;
+        this.bossIntro('collector');
+        return this.advance();
       }
+      if (this.rng() < C().eventChance) this.offerEvent();
       if (this.actTurn % C().rewardEvery === 0) this.offerReward();
-      this.startTurn();
+      this.advance();
     }
+
+    offerEvent() {
+      const pool = GP.EVENTS.filter((e) => e.acts.includes(this.act) && !(this.seenEvents || []).includes(e.key));
+      if (!pool.length) return;
+      const e = this.pick(pool);
+      (this.seenEvents = this.seenEvents || []).push(e.key);
+      this.push({ type: 'event', key: e.key, title: e.title, text: e.text, options: e.options.map((o, i) => i) });
+    }
+    eventBlocked(key, i) { const o = GP.EVENTS.find((e) => e.key === key).options[i]; return o.req ? o.req(this) : null; }
 
     upkeep() {
       const eaters = 1 + this.followers.length;
@@ -226,9 +360,9 @@
           const f = this.followers.splice(Math.floor(this.rng() * this.followers.length), 1)[0];
           this.say(`Hunger. ${f.name} went home, muttering about cups.`, 'bad');
           this.fx.push({ type: 'leave', id: f.id });
-        } else if (this.vision > 0) {
-          this.vision--;
-          this.say('Hunger. You ate one of your sketches. -1 vision.', 'bad');
+          this.hurt(2, 'Losing a follower');
+        } else {
+          this.hurt(3, 'Hunger');
         }
       }
       this.founder.age = 30 + this.year;
@@ -238,33 +372,26 @@
       const pool = GP.REWARD_POOL[this.act].slice();
       const opts = [];
       while (opts.length < 3 && pool.length) opts.push(pool.splice(Math.floor(this.rng() * pool.length), 1)[0]);
-      this.pending = { type: 'reward', options: opts, title: this.act === 3 ? 'Career Development' : 'A New Idea', text: 'Add one card to your deck, or skip.' };
+      this.push({ type: 'reward', options: opts, title: this.act === 3 ? 'Career Development' : 'A New Idea', text: 'Add one card to your deck, or skip.' });
     }
 
-    // Answer a pending prompt. i: option index (or -1 to skip a reward).
+    // Answer a pending prompt. i: option index (or -1 to skip a reward); for 'remove', a card id.
     choose(i) {
       const p = this.pending;
       if (!p) return;
-      if (p.type === 'reward') {
-        this.pending = null;
-        if (i >= 0 && p.options[i]) this.addCard(p.options[i]);
-        if (this.act === 3) this.startTurn();
-        return;
+      if (p.type === 'event' && i >= 0 && this.eventBlocked(p.key, i)) return this.eventBlocked(p.key, i);
+      this.pending = null;
+      if (p.type === 'reward') { if (i >= 0 && p.options[i]) this.addCard(p.options[i]); }
+      else if (p.type === 'event') { const e = GP.EVENTS.find((x) => x.key === p.key); const o = e.options[i]; this.say(`${e.title}: ${o.label}.`, 'story'); o.go(this); }
+      else if (p.type === 'remove') { if (i >= 0) this.removeCard(i); }
+      else if (p.type === 'seizure') { this.choice = p.options[i]; this.enterOffice(); }
+      else if (p.type === 'story') {
+        if (p.id === 'village') this.enterVillage();
+        else if (p.id === 'herald') this.seize();
+        else if (p.id && p.id.startsWith('boss:')) this.startFight(p.id.slice(5));
       }
-      if (p.type === 'seizure') {
-        this.pending = null;
-        this.choice = p.options[i];
-        this.enterOffice();
-        return;
-      }
-      if (p.type === 'story') {
-        this.pending = null;
-        if (p.id === 'village') return this.enterVillage();
-        if (p.id === 'herald') return this.seize();
-        if (p.id === 'office') return this.startTurn();
-        if (p.id === 'unveil') return;
-        this.startTurn();
-      }
+      this.advance();
+      return null;
     }
 
     enterVillage() {
@@ -281,12 +408,12 @@
       this.addFollower('peasant', 'was born in the village and has never known a sane leader.');
       this.say('The hut is now a village. Nobody remembers voting for this.', 'story');
       this.fx.push({ type: 'act', act: 2 });
-      this.startTurn();
+      this.next = 'turn';
     }
 
     cardValue(c) {
       const d = GP.CARDS[c.key];
-      return (d.valuable ? 3 : 0) + ({ rare: 2, common: 1, basic: 0, special: -5 }[d.tier] || 0) + (c.key === 'dream' ? 0.5 : 0) + this.rng() * 0.1;
+      return (d.valuable ? 3 : 0) + ({ rare: 2, common: 1, basic: 0, special: -5, curse: -20 }[d.tier] || 0) + (c.key === 'dream' ? 0.5 : 0) + this.rng() * 0.1;
     }
     seize() {
       const owned = this.deck.slice().sort((a, b) => this.cardValue(b) - this.cardValue(a));
@@ -296,8 +423,8 @@
       this.credit = Math.min(45, 20 + 3 * this.vision);
       this.say(`The Crown seized ${this.seized.map((k) => GP.CARDS[k].name).join(' and ')}. Your credit for the Grail drops to ${this.credit}%.`, 'bad');
       this.fx.push({ type: 'seize' });
-      this.pending = { type: 'seizure', options: ['sign', 'protest', 'hide'], seized: this.seized.slice(), title: 'The Acquisition',
-        text: `His Majesty's men take the Workshop, the plans, and your two best cards. History will now credit you with ${this.credit}% of the idea, rounded down. How does ${this.founder.name} respond?` };
+      this.push({ type: 'seizure', options: ['sign', 'protest', 'hide'], seized: this.seized.slice(), title: 'The Acquisition',
+        text: `His Majesty's men take the Workshop, the plans, and your two best cards. History will now credit you with ${this.credit}% of the idea, rounded down. How does ${this.founder.name} respond?` });
     }
 
     enterOffice() {
@@ -323,8 +450,9 @@
       const counts = {};
       for (const k of translated) counts[k] = (counts[k] || 0) + 1;
       const list = Object.entries(counts).map(([k, n]) => `${GP.CARDS[k].name}${n > 1 ? ' ×' + n : ''}`).join(', ');
-      this.pending = { type: 'story', id: 'office', title: 'The Royal Grail Initiative',
-        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling.` };
+      this.next = 'turn';
+      this.push({ type: 'story', id: 'office', title: 'The Royal Grail Initiative',
+        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling.` });
     }
 
     // ---------- office ----------
@@ -336,24 +464,30 @@
       }
       this.deferred = [];
       const n = GP.AGENDA_SIZE[this.meeting - 1] || 2;
-      const taken = new Set([...this.muts.map((m) => m.key), ...this.refused, ...this.agenda.map((a) => a.key)]);
-      let pool = Object.keys(GP.CHANGES).filter((k) => !taken.has(k) && GP.CHANGES[k].min <= this.meeting && (!GP.CHANGES[k].needs || this.muts.some((m) => m.key === GP.CHANGES[k].needs)));
-      // the newest, boldest ideas get priority
-      for (let i = 0; i < n && pool.length; i++) {
-        const weights = pool.map((k) => 1 + GP.CHANGES[k].min);
-        let r = this.rng() * weights.reduce((a, b) => a + b, 0), j = 0;
-        while (r > weights[j]) r -= weights[j++];
-        const k = pool.splice(j, 1)[0];
-        this.agenda.push({ id: this.nextId++, key: k, sev: GP.CHANGES[k].sev, by: GP.CHANGES[k].by, title: GP.CHANGES[k].title });
-      }
+      for (let i = 0; i < n; i++) { const k = this.pickChange(); if (k) this.agenda.push(this.makeCR(k)); }
       this.say(`Meeting ${this.meeting} of ${C().meetings}. Agenda: ${this.agenda.map((a) => a.title).join('; ') || 'biscuits'}.`, 'story');
     }
-    resolveCR(cr, how) {
+    pickChange() {
+      const taken = new Set([...this.muts.map((m) => m.key), ...this.refused, ...this.agenda.map((a) => a.key), ...this.deferred.map((d) => d.key)]);
+      const pool = Object.keys(GP.CHANGES).filter((k) => !taken.has(k) && GP.CHANGES[k].min <= Math.max(1, this.meeting) && (!GP.CHANGES[k].needs || this.muts.some((m) => m.key === GP.CHANGES[k].needs)));
+      if (!pool.length) return null;
+      // the newest, boldest ideas get priority
+      const weights = pool.map((k) => 1 + GP.CHANGES[k].min);
+      let r = this.rng() * weights.reduce((a, b) => a + b, 0), j = 0;
+      while (r > weights[j]) r -= weights[j++];
+      return pool[j];
+    }
+    makeCR(k) { return { id: this.nextId++, key: k, sev: GP.CHANGES[k].sev, by: GP.CHANGES[k].by, title: GP.CHANGES[k].title }; }
+    resolveCR(cr, how, noGrudge) {
       if (!cr) return;
       this.agenda = this.agenda.filter((a) => a !== cr);
       const who = GP.RIVALS[cr.by].name;
       if (how === 'accepted') this.applyMutation(cr);
-      else if (how === 'refused') { this.refused.push(cr.key); this.stats.refused++; this.say(`Refused: ${cr.title}. ${who} writes your name in a small book.`); this.float('Refused', 'table', '#ff9b8a'); }
+      else if (how === 'refused') {
+        this.refused.push(cr.key); this.stats.refused++; this.float('Refused', 'table', '#ff9b8a');
+        this.say(`Refused: ${cr.title}.`);
+        if (!noGrudge && this.rng() < C().grudgeChance) this.addCurse('grudge', `${who} writes your name in a small book.`);
+      }
       else if (how === 'deferred') { this.deferred.push({ key: cr.key, sev: cr.sev }); this.stats.deferred++; this.say(`${cr.title} goes to a Working Group. It will be back, and bigger.`); this.float('Deferred', 'table', '#d0c0ff'); }
       this.fx.push({ type: 'cr', how, key: cr.key });
     }
@@ -385,8 +519,12 @@
       this.discard.push(...this.hand);
       this.hand = [];
       if (this.patience <= 0) return this.finish('shed');
-      if (this.meeting >= C().meetings) return this.finish();
+      if (this.resolve <= 0) return this.breakdown();
+      this.next = 'turn';
+      if (this.meeting >= C().meetings) { this.bossIntro('chancellor'); return this.advance(); }
+      this.offerEvent();
       this.offerReward();
+      this.advance();
     }
 
     finish(force) {
@@ -398,7 +536,7 @@
       }
       const drift = this.drift();
       let kind = force || (drift <= C().driftForgiven ? (this.credit >= C().stolenBelow ? 'true' : 'stolen') : 'committee');
-      const name = force === 'shed' ? 'a small, wonky, honest Grail' : drift <= C().driftForgiven ? 'the Holy Grail' + (this.muts.length ? ' (with a few committee touches)' : '') : GP.grailName(this.muts);
+      const name = force === 'broken' ? 'nothing but a very good bowl' : force === 'shed' ? 'a small, wonky, honest Grail' : drift <= C().driftForgiven ? 'the Holy Grail' + (this.muts.length ? ' (with a few committee touches)' : '') : GP.grailName(this.muts);
       let text = GP.ENDINGS[kind].text;
       if (kind === 'committee') {
         text = `After ${this.meeting} meetings, ${this.stats.accepted + this.stats.silent} accepted changes and one Grand Unveiling, the cloth is pulled away to reveal ${GP.grailName(this.muts)}.` +
@@ -414,6 +552,11 @@
     // Short "what now" line for the HUD.
     goal() {
       if (this.state === 'ended') return 'The saga is over. Start a new one?';
+      if (this.fight) {
+        const b = GP.BOSSES[this.fight.key], it = this.intent();
+        const what = it.type === 'attack' ? `attack for ${it.n} (block with 🛡)` : it.type === 'curse' ? `add ${it.n} ${GP.CARDS[it.key].name} to your deck` : it.type === 'drain' ? `take ${it.n >= 99 ? 'all your' : it.n} ${it.res}` : 'raise a change request';
+        return `${b.name} (${Math.max(0, this.fight.hp)}/${this.fight.maxHp}). Next turn they will ${what}: "${it.text}". Hit back with ⚔ cards.`;
+      }
       const c = C();
       if (this.act === 1) return `Exile. Gather ${c.act1.followers} followers (${this.followers.length}/${c.act1.followers}) and ${c.act1.vision} Vision (${Math.min(this.vision, c.act1.vision)}/${c.act1.vision}). Everyone eats 1 grain a season.`;
       if (this.act === 2) {

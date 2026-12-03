@@ -6,7 +6,7 @@ const vm = require('vm');
 for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), { filename: f });
 const GP = globalThis.GP;
 
-const VILLAGE_PRIO = ['buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
+const VILLAGE_PRIO = ['debt', 'buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
 const REWARD_PRIO = { 1: ['midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
 
 function villageTurn(g) {
@@ -18,6 +18,7 @@ function villageTurn(g) {
     if (g.act === 1 && g.vision >= 3) order = order.filter((k) => k !== 'dream' && k !== 'sketch');
     if (g.act === 2 && !g.buildings.workshop && g.res.timber < 4) order = ['chop', ...order];
     if (g.act === 2 && !g.buildings.workshop && g.res.coin < 2) order = ['market', 'firewood', ...order];
+    if (g.fight) { const it = g.intent(); const keyOf = (k) => (GP.CARDS[k].hit || 0) + (it.type === 'attack' ? (GP.CARDS[k].guard || 0) : 0); order = [...new Set(g.hand.map((c) => c.key))].sort((a, b) => keyOf(b) - keyOf(a)).concat(order); }
     let played = false;
     for (const k of order) {
       const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id));
@@ -47,8 +48,9 @@ function officeTurn(g, strat) {
     else if (want === 'accept') playKey(['nod'], cr);
   }
   if (g.drift() >= 1 && g.muts.length) playKey(['original']);
+  if (g.fight) for (let i = 0; i < 10; i++) { const c = g.hand.filter((x) => !g.canPlay(x.id) && !g.needsTarget(x.id)).sort((a, b) => (GP.CARDS[b.key].hit || 0) + (GP.CARDS[b.key].guard || 0) - (GP.CARDS[a.key].hit || 0) - (GP.CARDS[a.key].guard || 0))[0]; if (!c) break; g.play(c.id); if (!g.fight) break; }
   for (let guard = 0; guard < 10; guard++) {
-    const order = g.patience <= 2 ? ['flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
+    const order = g.patience <= 2 ? ['paperwork', 'debt', 'flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['paperwork', 'debt', 'memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
     if (g.progress >= GP.CONFIG.progressNeeded) order.splice(order.indexOf('worklate'), 1);
     if (!playKey(order)) break;
   }
@@ -61,13 +63,15 @@ function run(seed, strat, verbose) {
   while (g.state === 'playing' && steps++ < 400) {
     if (g.pending) {
       if (g.pending.type === 'reward') { const pr = REWARD_PRIO[g.act]; const i = g.pending.options.map((k) => pr.indexOf(k)).reduce((best, v, j, a) => (v >= 0 && (best < 0 || v < a[best]) ? j : best), -1); g.choose(i); }
+      else if (g.pending.type === 'event') { const opts = g.pending.options.filter((i) => !g.eventBlocked(g.pending.key, i)); g.choose(opts[Math.floor(g.rng() * opts.length)]); }
+      else if (g.pending.type === 'remove') { const c = g.deck.find((x) => GP.CARDS[x.key].kind === 'curse') || g.deck.find((x) => x.key === 'forage' || x.key === 'lunch') || g.deck[0]; g.choose(c ? c.id : -1); }
       else if (g.pending.type === 'seizure') g.choose(strat === 'refuseAll' ? 2 : strat === 'acceptAll' ? 0 : 1);
       else g.choose(0);
       continue;
     }
     actTurns[g.act]++;
     if (g.act < 3) villageTurn(g); else officeTurn(g, strat);
-    if (verbose) console.log(`act ${g.act} t${g.actTurn} y${g.year} grain ${g.res.grain} timber ${g.res.timber} coin ${g.res.coin} fol ${g.followers.length} vis ${g.vision} prog ${g.progress} | credit ${g.credit} fav ${g.favour} pat ${g.patience} muts ${g.muts.map((m) => m.key + m.sev).join(',')}`);
+    if (verbose) console.log(`${g.fight ? 'FIGHT ' + g.fight.key + ' hp' + g.fight.hp + ' ' : ''}res ${g.resolve} act ${g.act} t${g.actTurn} y${g.year} grain ${g.res.grain} timber ${g.res.timber} coin ${g.res.coin} fol ${g.followers.length} vis ${g.vision} prog ${g.progress} | credit ${g.credit} fav ${g.favour} pat ${g.patience} muts ${g.muts.map((m) => m.key + m.sev).join(',')}`);
     g.endTurn();
   }
   if (verbose) console.log(g.result, g.seized, g.stats);
@@ -77,17 +81,17 @@ function run(seed, strat, verbose) {
 const N = +process.argv[2] || 200;
 if (process.argv[3]) { run(+process.argv[3], process.argv[4] || 'balanced', true); process.exit(); }
 for (const strat of Object.keys(STRATS)) {
-  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0;
+  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0, curses = 0, res = 0;
   const names = {};
   for (let i = 0; i < N; i++) {
     const { g, actTurns } = run(1000 + i, strat);
     if (g.state !== 'ended') { stuck++; continue; }
     ends[g.result.kind] = (ends[g.result.kind] || 0) + 1;
     for (const a of [1, 2, 3]) t[a] += actTurns[a];
-    prog += g.progress; cred += g.credit;
+    prog += g.progress; cred += g.credit; curses += g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length; res += g.resolve;
     names[g.result.name] = (names[g.result.name] || 0) + 1;
   }
   const done = N - stuck;
-  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)}`);
+  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)} curses ${(curses / done).toFixed(1)} resolve ${(res / done).toFixed(0)}`);
   console.log('   ', Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `${c}× ${n}`).join(' · '));
 }

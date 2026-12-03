@@ -52,10 +52,11 @@
       const d = GP.CARDS[key];
       const office = d.office && this.g.act === 2 && !opts.noOffice ? `<div class="heir">Heir learns: ${esc(GP.CARDS[d.office].name)}</div>` : '';
       return `<div class="gcard t-${d.tier} k-${d.kind}${opts.disabled ? ' off' : ''}${opts.armed ? ' armed' : ''}${opts.stamp ? ' stamped' : ''}" ${opts.id != null ? `data-id="${opts.id}"` : ''} ${opts.pick != null ? `data-pick="${opts.pick}"` : ''} title="${esc(opts.disabled || d.flavour)}">
-        ${d.kind !== 'choice' ? `<div class="cost">${d.cost}</div>` : ''}
+        ${d.kind !== 'choice' ? `<div class="cost">${d.cost == null ? '✖' : d.cost}</div>` : ''}
         <div class="icon">${d.icon}</div>
         <div class="name">${esc(d.name)}</div>
         <div class="text">${esc(d.text)}${d.target ? ' <b>Target: agenda item.</b>' : ''}</div>
+        ${d.hit || d.guard ? `<div class="combat${this.g.fight ? ' live' : ''}">${d.hit ? `<span>⚔ ${d.hit}</span>` : ''}${d.guard ? `<span>🛡 ${d.guard}</span>` : ''}</div>` : ''}
         <div class="flav">${esc(d.flavour)}</div>
         ${office}
         ${opts.stamp ? `<div class="stamp">${esc(opts.stamp)}</div>` : ''}
@@ -159,15 +160,15 @@
     renderHud() {
       const g = this.g;
       const stat = (icon, label, val, cls) => `<span class="stat ${cls || ''}" title="${esc(label)}">${icon} <b>${val}</b> <i>${esc(label)}</i></span>`;
-      let row = '';
+      let row = stat('❤️', 'resolve', `${g.resolve}/${GP.CONFIG.resolve}`, g.resolve <= 10 ? 'warn' : '') + (g.fight ? stat('🛡', 'composure', g.guard) : '');
       if (g.act < 3) {
-        row = stat('🌾', 'grain', g.res.grain, g.res.grain <= g.followers.length ? 'warn' : '') + stat('🪵', 'timber', g.res.timber) + stat('🪙', 'coin', g.res.coin) +
+        row += stat('🌾', 'grain', g.res.grain, g.res.grain <= g.followers.length ? 'warn' : '') + stat('🪵', 'timber', g.res.timber) + stat('🪙', 'coin', g.res.coin) +
           stat('👥', 'followers', `${g.followers.length}/${g.capacity()}`) + stat('💭', 'vision', g.vision) + stat('⚒️', 'Grail work', `${g.progress}/${GP.CONFIG.progressNeeded}`);
       } else {
-        row = stat('⭐', 'favour', g.favour, g.favour < 2 ? 'warn' : '') + stat('⏳', "King's patience", g.patience, g.patience <= 2 ? 'warn' : '') + stat('📜', 'your credit', g.credit + '%', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '') +
+        row += stat('⭐', 'favour', g.favour, g.favour < 2 ? 'warn' : '') + stat('⏳', "King's patience", g.patience, g.patience <= 2 ? 'warn' : '') + stat('📜', 'your credit', g.credit + '%', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '') +
           stat('⚒️', 'Grail work', `${g.progress}/${GP.CONFIG.progressNeeded}`) + stat('🧾', 'clerks', g.clerks);
       }
-      const who = g.act < 3 ? `${g.founder.name}, age ${g.founder.age}` : `${g.heir.name}, age ${g.heir.age} · meeting ${g.meeting}/${GP.CONFIG.meetings}`;
+      const who = g.fight ? `${GP.BOSSES[g.fight.key].name}: ${Math.max(0, g.fight.hp)}/${g.fight.maxHp}` : g.act < 3 ? `${g.founder.name}, age ${g.founder.age}` : `${g.heir.name}, age ${g.heir.age} · meeting ${g.meeting}/${GP.CONFIG.meetings}`;
       $('hud').innerHTML = `<div class="hud-row"><span class="act">${ACTS[g.act]}</span><span class="year">Year ${g.year} · ${esc(who)}</span></div><div class="hud-row">${row}</div>`;
       $('goal').textContent = g.goal();
     }
@@ -180,7 +181,7 @@
         const r = GP.RIVALS[cr.by], ch = GP.CHANGES[cr.key];
         return `<div class="cr${this.armed ? ' armable' : ''}" data-cr="${cr.id}"><div class="who">${esc(r.name)} · ${esc(r.role)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
       }).join('');
-      el.innerHTML = `<div class="agenda-h">Agenda, meeting ${g.meeting} of ${GP.CONFIG.meetings}</div><div class="agenda-row">${items || '<div class="hint">The agenda is clear. Use the time well. (Nobody else will.)</div>'}</div>`;
+      el.innerHTML = `<div class="agenda-h">${g.fight ? "The Grand Unveiling" : `Agenda, meeting ${g.meeting} of ${GP.CONFIG.meetings}`}</div><div class="agenda-row">${items || '<div class="hint">The agenda is clear. Use the time well. (Nobody else will.)</div>'}</div>`;
     }
 
     renderHand() {
@@ -188,9 +189,10 @@
       $('hand').innerHTML = g.hand.map((c) => this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, GP.CARDS[c.key].target && g.agenda[0] ? g.agenda[0].id : undefined), armed: this.armed === c.id })).join('') || '<div class="hint">No cards left in hand.</div>';
       const pip = (n, max) => '●'.repeat(Math.max(0, n)) + '○'.repeat(Math.max(0, max - n));
       const label = g.act === 3 ? 'Hours' : 'Energy';
-      $('deckinfo').innerHTML = `<span class="pips">${label} ${pip(g.energy, g.maxEnergy())}</span><span class="hint">Draw ${g.drawPile.length} · Discard ${g.discard.length} · Deck ${g.deck.length}</span>`;
+      const curses = g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length;
+      $('deckinfo').innerHTML = `<span class="pips">${label} ${pip(g.energy, g.maxEnergy())}</span><span class="hint">Draw ${g.drawPile.length} · Discard ${g.discard.length} · Deck ${g.deck.length}${curses ? ` · <b class="cursed">${curses} curse${curses > 1 ? 's' : ''}</b>` : ''}</span>`;
       const btn = $('endturn');
-      btn.textContent = g.act === 3 ? (this.confirmSilent ? 'Close meeting anyway' : 'Close the meeting') : 'End the season';
+      btn.textContent = g.fight ? 'End turn' : g.act === 3 ? (this.confirmSilent ? 'Close meeting anyway' : 'Close the meeting') : 'End the season';
       btn.disabled = !!g.pending || g.state !== 'playing';
     }
 
@@ -235,7 +237,7 @@
       const g = this.g;
       if (this.introOpen) return;
       const p = g.pending;
-      const key = g.state === 'ended' ? 'end' : p ? p.type + (p.id || '') + (p.options || []).join() + g.turn : null;
+      const key = g.state === 'ended' ? 'end' : p ? p.type + (p.id || p.key || '') + (p.options || []).join() + g.turn + ':' + g.queue.length + ':' + g.nextId : null;
       if (key === this.modalKey) return;
       this.modalKey = key;
       if (!key) return this.closeModal();
@@ -246,6 +248,17 @@
       if (p.type === 'story') {
         this.showModal(`<h2>${esc(p.title)}</h2>${paras(p.text)}<div class="btns"><button class="primary" id="ok">Continue</button></div>`, (m) => {
           m.querySelector('#ok').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(0); this.refresh(); };
+        });
+      } else if (p.type === 'event') {
+        const e = GP.EVENTS.find((x) => x.key === p.key);
+        this.showModal(`<h2>${esc(e.title)}</h2>${paras(e.text)}<div class="choices">${e.options.map((o, i) => { const no = g.eventBlocked(p.key, i); return `<button class="choice" data-opt="${i}" ${no ? `disabled title="${esc(no)}"` : ''}><b>${esc(o.label)}</b><span>${esc(o.text)}${no ? ` (${esc(no)})` : ''}</span></button>`; }).join('')}</div>`, (m) => {
+          m.querySelectorAll('[data-opt]').forEach((el) => (el.onclick = () => { this.modalKey = null; this.closeModal(); g.choose(+el.dataset.opt); GP.sfx('good'); this.refresh(); }));
+        });
+      } else if (p.type === 'remove') {
+        const cards = g.deck.slice().sort((a, b) => (GP.CARDS[a.key].kind === 'curse' ? -1 : 0) - (GP.CARDS[b.key].kind === 'curse' ? -1 : 0));
+        this.showModal(`<h2>${esc(p.title)}</h2><p>${esc(p.text)}</p><div class="pickrow small">${cards.map((c) => this.cardHTML(c.key, { pick: c.id, noOffice: true })).join('')}</div><div class="btns"><button id="skip">Keep everything</button></div>`, (m) => {
+          m.querySelectorAll('[data-pick]').forEach((el) => (el.onclick = () => { this.modalKey = null; this.closeModal(); g.choose(+el.dataset.pick); GP.sfx('stamp'); this.refresh(); }));
+          m.querySelector('#skip').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(-1); this.refresh(); };
         });
       } else if (p.type === 'reward' || p.type === 'seizure') {
         const seized = p.seized ? `<h4>Seized by the Crown</h4><div class="pickrow">${p.seized.map((k) => this.cardHTML(k, { stamp: 'SEIZED', noOffice: true })).join('')}</div><h4>Respond</h4>` : '';
@@ -259,14 +272,15 @@
 
     showEnd() {
       const g = this.g, r = g.result;
-      const kinds = ['true', 'stolen', 'committee', 'shed'].map((k) => `<li class="${k === r.kind ? 'got' : ''}">${esc(GP.ENDINGS[k].title)}</li>`).join('');
+      const kinds = ['true', 'stolen', 'committee', 'shed', 'broken'].map((k) => `<li class="${k === r.kind ? 'got' : ''}">${esc(GP.ENDINGS[k].title)}</li>`).join('');
       this.showModal(`<h2>${esc(r.title)}</h2><canvas id="endgrail" width="320" height="220"></canvas><p class="gname">It is <b>${esc(r.name)}</b>.</p><p>${esc(r.text)}</p>
         <p class="hint">Year ${r.year} · drift ${r.drift} · your credit ${r.credit}% · changes accepted ${g.stats.accepted}, passed in silence ${g.stats.silent}, refused ${g.stats.refused}, sent to working groups ${g.stats.deferred}</p>
         <h4>Endings</h4><ul class="endings">${kinds}</ul>
         <div class="btns"><button class="primary" id="again">Dream again</button><button id="look">Look at the result</button></div>`, (m) => {
         const c = m.querySelector('#endgrail').getContext('2d');
         c.imageSmoothingEnabled = false;
-        if (r.kind === 'shed') { c.fillStyle = '#5a3d2a'; c.fillRect(60, 40, 200, 170); c.fillStyle = '#3a2618'; c.fillRect(50, 30, 220, 16); GP.drawGrail(c, 160, 190, 4, []); }
+        if (r.kind === 'broken') { c.fillStyle = '#b07a48'; c.fillRect(110, 150, 100, 30); c.fillStyle = '#8a5a32'; c.fillRect(120, 180, 80, 10); }
+        else if (r.kind === 'shed') { c.fillStyle = '#5a3d2a'; c.fillRect(60, 40, 200, 170); c.fillStyle = '#3a2618'; c.fillRect(50, 30, 220, 16); GP.drawGrail(c, 160, 190, 4, []); }
         else GP.drawGrail(c, 160, 190, 6, g.muts);
         m.querySelector('#again').onclick = () => { this.closeModal(); this.app.newGame(); };
         m.querySelector('#look').onclick = () => { this.closeModal(); this.modalKey = 'end'; };
@@ -279,6 +293,7 @@
         <p>One night, a peasant named Odo dreams of a cup made of light. He tells everyone. The village throws him out. Twice.</p>
         <p>Every choice is a card. Play cards to forage, rant at strangers and dream, until the exile hut becomes a village and the village builds a Grail Workshop.</p>
         <p>Then the King notices. What happens after that involves meetings.</p>
+        <p>Bad cards will find their way into your deck: hangovers, debts, grudges, paperwork. Bosses will come for your resolve. Random things will happen.</p>
         <p class="hint">Click a card to play it, or drag it into the scene. Cards that target an agenda item go onto that item. E ends the season. Hover a card to read its flavour text.</p>
         <div class="btns"><button class="primary" id="go">Begin the dream</button></div>`, (m) => {
         m.querySelector('#go').onclick = () => { this.introOpen = false; this.closeModal(); this.refresh(); };

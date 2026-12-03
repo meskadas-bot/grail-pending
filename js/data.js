@@ -1,4 +1,4 @@
-// Grail Pending v0.3: cards, change requests, rivals and endings.
+// Grail Pending v0.4: cards, change requests, rivals and endings.
 (function (root) {
   const GP = (root.GP = root.GP || {});
 
@@ -14,6 +14,9 @@
     stolenBelow: 50, // credit below this means the King gets the glory
     driftForgiven: 2, // up to this much drift, it is still recognisably the Grail
     patience: 10,
+    resolve: 30, // your health: bosses, curses and hunger wear it down
+    eventChance: 0.4, // chance of a random event after a season (acts 1-2); the office has one between every meeting
+    grudgeChance: 0.5, // chance a refused rival slips a Grudge into your deck
   };
 
   GP.PARTS = ['Bowl', 'Bowl', 'Stem', 'Stem', 'Foot', 'Foot', 'Jewels', 'Jewels'];
@@ -84,7 +87,7 @@
     lunch: { kind: 'office', tier: 'basic', name: 'Lunch with a Rival', cost: 1, icon: '🍷', text: '+3 favour.', flavour: 'You pay. They remember. Mostly the first part.',
       play: (g) => { g.favour += 3; g.float('+3 favour', 'table'); } },
     precedent: { kind: 'office', tier: 'common', name: 'Cite Precedent', cost: 1, icon: '📚', target: true, text: 'Refuse a change request for free. Exhaust.', flavour: '"As per the Cup Statute of 1066..." (there is no such statute)', exhaust: true,
-      req: needCR, play: (g, cr) => g.resolveCR(cr, 'refused') },
+      req: needCR, play: (g, cr) => g.resolveCR(cr, 'refused', true) },
     takecredit: { kind: 'office', tier: 'common', name: 'Take Credit', cost: 2, icon: '🏅', text: '+12 credit. -1 favour.', flavour: 'Present the idea back to the King, slowly, in his own words.',
       play: (g) => { g.credit = Math.min(100, g.credit + 12); g.favour -= 1; g.float('+12 credit', 'table'); } },
     footnote: { kind: 'office', tier: 'common', name: 'Sign Your Name, Small', cost: 0, icon: '✍️', text: '+5 credit.', flavour: 'Bottom left corner of every page. Tiny. Relentless.',
@@ -96,7 +99,7 @@
     clerk: { kind: 'office', tier: 'rare', name: 'Delegate to a Clerk', cost: 1, icon: '🧾', text: '3 favour: hire a clerk. +1 Grail work every meeting.', flavour: 'Delegation: doing nothing, but on purpose.',
       req: favour(3), play: (g) => { g.favour -= 3; g.clerks++; g.float('A clerk is hired', 'table'); } },
     minutes: { kind: 'office', tier: 'rare', name: 'Doctor the Minutes', cost: 1, icon: '🖊️', target: true, text: '3 favour: refuse a change request and +5 credit. Exhaust.', flavour: 'The minutes now record that everyone agreed with you, enthusiastically.', exhaust: true,
-      req: all(needCR, favour(3)), play: (g, cr) => { g.favour -= 3; g.credit = Math.min(100, g.credit + 5); g.resolveCR(cr, 'refused'); } },
+      req: all(needCR, favour(3)), play: (g, cr) => { g.favour -= 3; g.credit = Math.min(100, g.credit + 5); g.resolveCR(cr, 'refused', true); } },
     original: { kind: 'office', tier: 'special', name: 'Unroll the Original Sketch', cost: 1, icon: '📜', text: 'Undo the most recent change to the Grail. Exhaust.', flavour: 'It still smells of turnip.', exhaust: true,
       req: (g) => (g.muts.length ? null : 'Nothing to undo yet.'), play: (g) => g.undoMutation() },
   };
@@ -141,6 +144,158 @@
     true: { title: 'The True Grail', text: 'It is exactly what you dreamed: gold, jewels, light. And the chronicles get your name right, which is the real miracle.' },
     stolen: { title: 'The Stolen Grail', text: 'It is perfect. The King raises it at the unveiling and thanks "himself, mostly". You appear in a footnote, misspelled.' },
     committee: { title: 'The Committee Grail', text: '' },
+    broken: { title: 'The Dream Fades', text: 'It was too much: the hunger, the doubt, the forms. The cup in the sky fades, and the family goes back to making ordinary bowls. They are very good bowls.' },
     shed: { title: 'The Shed', text: 'His Majesty ran out of patience and cancelled the Grail Initiative. So your family finished it in the shed, quietly, with no meetings at all. It is small, honest and wonky, and nobody will ever believe you.' },
   };
+
+  // ---------- v0.4: curses, risky cards, bosses, events ----------
+  // Curses clog your hand. Most can't be played; some hurt you if they are still in hand when the turn ends.
+  Object.assign(GP.CARDS, {
+    hangover: { kind: 'curse', tier: 'curse', name: 'Hangover', cost: null, icon: '🤢', office: 'hangover', text: 'Unplayable. Takes up space in your hand.', flavour: 'The mead was "medicinal".' },
+    gossip: { kind: 'curse', tier: 'curse', name: 'Gossip', cost: null, icon: '🗣️', office: 'gossip', text: 'Unplayable. End of turn in hand: -2 resolve (village) or -2 favour (office).', flavour: 'They say you talk to cups.', endInHand: (g) => { if (g.act === 3) { g.favour -= 2; g.float('-2 favour (Gossip)', 'table', '#ff9b8a'); } else g.hurt(2, 'Gossip'); } },
+    debt: { kind: 'curse', tier: 'curse', name: 'Debt', cost: 1, icon: '📉', office: 'debt', text: 'Pay 2 coin (or 2 favour) to clear it. End of turn in hand: -1 coin, -1 resolve.', flavour: 'The Abbey charges interest in prayers and coin.', exhaust: true,
+      req: (g) => (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : g.res.coin >= 2 ? null : 'Needs 2 coin.'),
+      play: (g) => { if (g.act === 3) g.favour -= 2; else g.res.coin -= 2; g.float('Debt paid', 'center', '#9be07a'); },
+      endInHand: (g) => { if (g.res.coin) g.res.coin--; g.hurt(1, 'Debt'); } },
+    plaguerat: { kind: 'curse', tier: 'curse', name: 'Plague Rat', cost: null, icon: '🐀', office: 'paperwork', text: 'Unplayable. End of turn in hand: -2 grain, -1 resolve.', flavour: 'He has a name. It is Gerald.', endInHand: (g) => { g.res.grain = Math.max(0, g.res.grain - 2); g.hurt(1, 'Plague Rat'); } },
+    grudge: { kind: 'curse', tier: 'curse', name: 'Grudge', cost: null, icon: '😠', office: 'grudge', text: 'Unplayable. End of turn in hand: -2 resolve. Follows you between acts.', flavour: 'Somebody wrote your name in a small book.', endInHand: (g) => g.hurt(2, 'Grudge') },
+    doubt: { kind: 'curse', tier: 'curse', name: 'Doubt', cost: null, icon: '😟', office: 'doubt', text: 'Unplayable. End of turn in hand: -1 resolve.', flavour: 'What if it was just a dream about a cup?', endInHand: (g) => g.hurt(1, 'Doubt') },
+    paperwork: { kind: 'curse', tier: 'curse', name: 'Paperwork', cost: 1, icon: '🗂️', office: 'paperwork', text: 'Spend 1 to file it away (exhaust). End of turn in hand: -1 patience.', flavour: 'Form 7b, in triplicate, about Form 7a.', exhaust: true,
+      play: (g) => g.float('Filed', 'table', '#d0c0ff'), endInHand: (g) => { if (g.act === 3) { g.patience -= 1; g.float('-1 patience (Paperwork)', 'throne', '#ff9b8a'); } else g.hurt(1, 'Paperwork'); } },
+
+    // risky cards: good now, bad later
+    bet: { kind: 'village', office: 'leak', tier: 'common', name: 'Tavern Bet', cost: 1, icon: '🎲', text: 'Coin flip: double your coin (at least +2), or lose it all and gain a Hangover.', flavour: 'The dice are loaded. Nobody knows in whose favour.',
+      play: (g) => { if (g.rng() < 0.5) { g.gain('coin', Math.max(2, g.res.coin), 'village'); g.say('The bet paid off!', 'good'); } else { g.res.coin = 0; g.addCurse('hangover', 'You lost the bet, then drank about it.'); } } },
+    moonshine: { kind: 'village', office: 'feastleak', tier: 'common', name: 'Brew Moonshine', cost: 1, icon: '🍶', text: '2 grain: +4 coin. Add a Hangover to your deck.', flavour: 'Technically it is soup.',
+      req: has('grain', 2), play: (g) => { g.gain('grain', -2); g.gain('coin', 4, 'village'); g.addCurse('hangover'); } },
+    borrow: { kind: 'village', office: 'overpromise', tier: 'common', name: 'Borrow from the Abbey', cost: 0, icon: '⛪', text: '+5 coin. Add a Debt to your deck.', flavour: 'The abbot smiles in a way that means interest.',
+      play: (g) => { g.gain('coin', 5, 'village'); g.addCurse('debt'); } },
+    burn: { kind: 'village', office: 'underthecart', tier: 'common', act: 2, name: 'Burn a Field', cost: 0, icon: '🔥', text: 'Lose a field: +5 timber, +3 resolve. Exhaust.', flavour: 'Cosy. Short-sighted, but cosy.', exhaust: true,
+      req: (g) => (g.buildings.field ? null : 'No field to burn.'), play: (g) => { g.buildings.field--; g.gain('timber', 5, 'field'); g.heal(3); } },
+    confess: { kind: 'village', office: 'shred', tier: 'rare', name: 'Confession', cost: 1, icon: '🕯️', text: 'Remove a card from your deck. Exhaust.', flavour: 'Forgive me, Father, for I have dreamed of tableware.', exhaust: true,
+      play: (g) => g.askRemove('Confession: remove one card from your deck.') },
+    shred: { kind: 'office', tier: 'rare', name: 'The Shredder', cost: 1, icon: '🗑️', text: 'Remove a card from your deck. Exhaust.', flavour: 'Where documents go to become confetti.', exhaust: true,
+      play: (g) => g.askRemove('The Shredder: remove one card from your deck.') },
+    leak: { kind: 'office', tier: 'common', name: 'Leak to the Town Crier', cost: 1, icon: '📯', text: '+15 credit. Add 2 Gossip to your deck.', flavour: '"OYEZ! IT WAS ODO\'S IDEA! OYEZ!"',
+      play: (g) => { g.credit = Math.min(100, g.credit + 15); g.float('+15 credit', 'table'); g.addCurse('gossip'); g.addCurse('gossip'); } },
+    feastleak: { kind: 'office', tier: 'common', name: 'Office Drinks', cost: 1, icon: '🍺', text: '+5 favour. Add a Hangover.', flavour: 'Mandatory fun, Thursdays.',
+      play: (g) => { g.favour += 5; g.float('+5 favour', 'table'); g.addCurse('hangover'); } },
+    overpromise: { kind: 'office', tier: 'common', name: 'Overpromise', cost: 1, icon: '🤞', text: '+2 Grail work. -3 patience.', flavour: '"It will be ready by Michaelmas." (it will not)',
+      play: (g) => { g.addProgress(2); g.patience -= 3; } },
+    underthecart: { kind: 'office', tier: 'common', name: 'Throw a Colleague Under the Cart', cost: 0, icon: '🛒', target: true, text: 'Refuse a change request for free. Always adds a Grudge.', flavour: 'It was Brother Anselm\'s idea, actually.',
+      req: needCR, play: (g, cr) => { g.resolveCR(cr, 'refused', true); g.addCurse('grudge', `${GP.RIVALS[cr.by].name} will not forget this.`); } },
+  });
+
+  // Argument (hit) and composure (guard) in boss fights. Every card still does its normal thing too.
+  const COMBAT = {
+    forage: [0, 2], chop: [3, 0], rant: [4, 0], dream: [0, 4], sermon: [7, 0], sketch: [2, 2], windfall: [0, 3], buildHut: [0, 5],
+    buildField: [0, 3], hammer: [4, 0], masterwork: [9, 0], market: [2, 0], firewood: [3, 0], feast: [0, 6], craftsman: [3, 0], elder: [0, 2],
+    midnight: [5, 5], bet: [6, 0], moonshine: [0, 3], borrow: [0, 2], burn: [5, 0], confess: [0, 6],
+    object: [5, 0], nod: [0, 4], group: [0, 3], worklate: [3, 0], lunch: [0, 5], precedent: [8, 0], takecredit: [6, 0], footnote: [2, 0],
+    flatter: [0, 6], clerk: [2, 0], minutes: [6, 0], original: [10, 0], leak: [5, 0], feastleak: [0, 4], overpromise: [4, 0], underthecart: [6, 0], shred: [0, 3],
+  };
+  for (const k in COMBAT) { GP.CARDS[k].hit = COMBAT[k][0]; GP.CARDS[k].guard = COMBAT[k][1]; }
+
+  GP.REWARD_POOL[1].push('bet', 'borrow', 'confess');
+  GP.REWARD_POOL[2].push('bet', 'moonshine', 'borrow', 'burn', 'confess');
+  GP.REWARD_POOL[3].push('leak', 'feastleak', 'overpromise', 'underthecart', 'shred');
+
+  // Bosses. intents cycle in order; you always see the next one.
+  GP.BOSSES = {
+    elder: { name: 'The Village Elder', sub: 'who threw you out. Twice.', sprite: 'artisan', hp: 14, act: 1,
+      intro: 'The Elder of your old village has walked all the way out here to tell you, in person, that you are wrong. If your followers hear enough of it, they will go home. Win the argument (argue: ⚔) and keep your composure (🛡).',
+      intents: [
+        { type: 'attack', n: 4, text: 'Wags a finger' },
+        { type: 'curse', key: 'doubt', n: 2, text: 'Plants Doubt' },
+        { type: 'attack', n: 7, text: 'Lectures about proper cups' },
+        { type: 'drain', res: 'grain', n: 3, text: 'Confiscates your berries' },
+      ] },
+    collector: { name: 'The Royal Tax Collector', sub: 'here to assess the Grail.', sprite: 'aristocrat', hp: 22, act: 2,
+      intro: 'Before the King takes an interest, his Tax Collector takes an inventory. He would like to discuss your undeclared cup.',
+      intents: [
+        { type: 'drain', res: 'coin', n: 99, text: 'Collects all your coin' },
+        { type: 'attack', n: 6, text: 'Itemises your sins' },
+        { type: 'curse', key: 'debt', n: 1, text: 'Issues a fine (Debt)' },
+        { type: 'attack', n: 9, text: 'Audits your hut' },
+        { type: 'curse', key: 'paperwork', n: 2, text: 'Hands you forms' },
+      ] },
+    chancellor: { name: 'The Lord Chancellor', sub: 'at the Grand Unveiling.', sprite: 'knight', hp: 26, act: 3,
+      intro: 'At the Grand Unveiling, the Lord Chancellor stands between you and the cloth. He intends to unveil it himself, with some last-minute improvements. Win, or he takes all the credit.',
+      intents: [
+        { type: 'cr', text: 'Proposes a last-minute change' },
+        { type: 'attack', n: 7, text: 'Questions your competence' },
+        { type: 'curse', key: 'paperwork', n: 2, text: 'Demands the forms, again' },
+        { type: 'attack', n: 10, text: 'Gives a speech about himself' },
+        { type: 'cr', text: 'Proposes another small change' },
+      ] },
+  };
+
+  // Random events. Each option: label, text, and what it does.
+  GP.EVENTS = [
+    { key: 'monk', acts: [1, 2], title: 'A Wandering Monk', text: 'A monk with very clean sandals asks for supper and offers spiritual advice in return.',
+      options: [
+        { label: 'Feed him', text: '-2 grain. He hears your confession: remove a card.', req: (g) => (g.res.grain >= 2 ? null : 'Needs 2 grain.'), go: (g) => { g.res.grain -= 2; g.askRemove('The monk listens. Remove one card from your deck.'); } },
+        { label: 'Ask for a blessing', text: '+6 resolve.', go: (g) => g.heal(6) },
+        { label: 'Rob him', text: '+4 coin. Gain a Grudge.', go: (g) => { g.gain('coin', 4); g.addCurse('grudge', 'The monk prays against you, specifically.'); } },
+      ] },
+    { key: 'plague', acts: [1, 2], title: 'Rats in the Stores', text: 'Something has been eating the grain, and it has friends.',
+      options: [
+        { label: 'Burn the stores', text: 'Lose half your grain.', go: (g) => { g.res.grain = Math.floor(g.res.grain / 2); } },
+        { label: 'Ignore it', text: 'Add 2 Plague Rats to your deck.', go: (g) => { g.addCurse('plaguerat'); g.addCurse('plaguerat'); } },
+      ] },
+    { key: 'geese', acts: [1, 2], title: 'The Goose Uprising', text: 'The geese have organised. They have demands. Mostly bread.',
+      options: [
+        { label: 'Fight them', text: '-5 resolve, +4 grain (goose).', go: (g) => { g.hurt(5, 'geese'); g.gain('grain', 4); } },
+        { label: 'Negotiate', text: '-3 grain. The geese respect you: +1 vision.', req: (g) => (g.res.grain >= 3 ? null : 'Needs 3 grain.'), go: (g) => { g.res.grain -= 3; g.addVision(1); } },
+        { label: 'Run', text: 'Gain Doubt.', go: (g) => g.addCurse('doubt', 'You ran from geese. It stays with you.') },
+      ] },
+    { key: 'relic', acts: [1, 2], title: 'A Relic Seller', text: '"Genuine Holy Toenail. Very rare. I have a cart full of them."',
+      options: [
+        { label: 'Buy one (3 coin)', text: 'Gain the rare card Midnight Vision. Probably.', req: (g) => (g.res.coin >= 3 ? null : 'Needs 3 coin.'), go: (g) => { g.res.coin -= 3; if (g.rng() < 0.7) g.addCard('midnight'); else g.addCurse('doubt', 'It was a turnip.'); } },
+        { label: 'Haggle', text: 'Free card: Tavern Bet.', go: (g) => g.addCard('bet') },
+        { label: 'Send him away', text: 'Nothing happens.', go: () => {} },
+      ] },
+    { key: 'tavern', acts: [2], title: 'Someone Opened a Tavern', text: 'The village has a tavern now. Productivity is down. Morale is up. Morale is very up.',
+      options: [
+        { label: 'Celebrate', text: '+1 follower (if room), +5 resolve. Add a Hangover.', go: (g) => { g.addFollower('peasant', 'came for the ale.'); g.heal(5); g.addCurse('hangover'); } },
+        { label: 'Close it down', text: '+3 grain. Gain a Grudge.', go: (g) => { g.gain('grain', 3); g.addCurse('grudge', 'The brewer is furious.'); } },
+      ] },
+    { key: 'storm', acts: [1, 2], title: 'A Terrible Storm', text: 'Wind, rain, and one deeply symbolic bolt of lightning.',
+      options: [
+        { label: 'Shelter everyone', text: '-3 timber.', req: (g) => (g.res.timber >= 3 ? null : 'Needs 3 timber.'), go: (g) => { g.res.timber -= 3; } },
+        { label: 'Stand in it shouting', text: '-6 resolve, +2 vision.', go: (g) => { g.hurt(6, 'the storm'); g.addVision(2); } },
+      ] },
+    { key: 'witch', acts: [1, 2], title: 'The Hedge Witch', text: 'She lives in a hut that leans even more than yours. She knows about the cup.',
+      options: [
+        { label: 'Lift a curse (2 coin)', text: 'Remove a curse from your deck.', req: (g) => (g.res.coin >= 2 ? (g.deck.some((c) => GP.CARDS[c.key].kind === 'curse') ? null : 'You have no curses.') : 'Needs 2 coin.'), go: (g) => { g.res.coin -= 2; g.removeCurse(); } },
+        { label: 'Trade your sanity', text: '-6 resolve. Gain Confession.', go: (g) => { g.hurt(6, 'the witch'); g.addCard('confess'); } },
+        { label: 'Leave politely', text: 'Nothing happens.', go: () => {} },
+      ] },
+    // office
+    { key: 'audit', acts: [3], title: 'A Royal Audit', text: 'The auditors have arrived. They are looking for "irregularities", by which they mean you.',
+      options: [
+        { label: 'Open your books', text: '-3 favour.', go: (g) => { g.favour -= 3; } },
+        { label: 'Shred the evidence', text: 'Add 2 Paperwork to your deck.', go: (g) => { g.addCurse('paperwork'); g.addCurse('paperwork'); } },
+      ] },
+    { key: 'feast', acts: [3], title: 'The Royal Feast', text: 'Attendance is optional, in the sense that not attending is noted.',
+      options: [
+        { label: 'Attend', text: '+4 favour, +4 resolve. Add a Hangover.', go: (g) => { g.favour += 4; g.heal(4); g.addCurse('hangover'); } },
+        { label: 'Work through it', text: '+1 Grail work, -2 favour.', go: (g) => { g.addProgress(1); g.favour -= 2; } },
+      ] },
+    { key: 'shredder', acts: [3], title: 'The Shredder Room', text: 'You find an unattended shredder and nobody watching.',
+      options: [
+        { label: 'Shred something of yours', text: 'Remove a card from your deck.', go: (g) => g.askRemove('Remove one card from your deck.') },
+        { label: 'Shred something of Pettifog\'s', text: '+8 credit. Gain a Grudge.', go: (g) => { g.credit = Math.min(100, g.credit + 8); g.addCurse('grudge', 'Lord Pettifog suspects you.'); } },
+      ] },
+    { key: 'vacancy', acts: [3], title: 'A Vacancy Opens', text: 'Senior Under-Clerk. Better chair. Same desk.',
+      options: [
+        { label: 'Apply (4 favour)', text: 'Promoted: +1 hour every meeting.', req: (g) => (g.favour >= 4 ? null : 'Needs 4 favour.'), go: (g) => { g.favour -= 4; g.bonusHours++; g.say(`${g.heir.name} is promoted to Senior Under-Clerk. The chair is slightly taller.`, 'good'); } },
+        { label: 'Nominate a rival', text: '+3 favour, +3 patience.', go: (g) => { g.favour += 3; g.patience += 3; } },
+      ] },
+    { key: 'whisper', acts: [3], title: 'Office Gossip', text: 'There is a rumour going around that the Grail was somebody else\'s idea. It is true. It was yours.',
+      options: [
+        { label: 'Spread it', text: '+8 credit. Add a Gossip.', go: (g) => { g.credit = Math.min(100, g.credit + 8); g.addCurse('gossip'); } },
+        { label: 'Stay professional', text: '+4 resolve.', go: (g) => g.heal(4) },
+      ] },
+  ];
 })(typeof window !== 'undefined' ? window : globalThis);
