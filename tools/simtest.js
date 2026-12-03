@@ -1,58 +1,93 @@
-// Headless balance check: a simple greedy bot plays many runs.
-// Usage: node tools/simtest.js [runs]
+// Headless balance check: a bot plays many sagas with different office strategies.
+// Usage: node tools/simtest.js [runs] [verbose-seed]
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), { filename: f });
 const GP = globalThis.GP;
 
-function bot(g, smart) {
-  // Every few seconds: put idle people where they can work, rest tired villagers.
-  for (const c of g.chars) {
-    const T = GP.TYPES[c.type];
-    if (T.faction === 'villagers' && c.at && c.vice > 80 && smart) { g.assign(c.id, null); continue; }
-    if (T.faction === 'villagers' && !c.at && c.vice > 30 && smart) continue;
-    if (c.at) {
-      const s = g.status(c.at);
-      if (s !== 'done' && g.canWork(c, g.stations[c.at])) continue;
-      g.assign(c.id, null);
+const VILLAGE_PRIO = ['buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
+const REWARD_PRIO = { 1: ['midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
+
+function villageTurn(g) {
+  for (let guard = 0; guard < 20; guard++) {
+    // food first if starving soon
+    const eat = 1 + g.followers.length - 3 * g.buildings.field;
+    let order = VILLAGE_PRIO.slice();
+    if (g.res.grain < eat + 1) order = ['windfall', 'forage', 'feast', ...order];
+    if (g.act === 1 && g.vision >= 3) order = order.filter((k) => k !== 'dream' && k !== 'sketch');
+    if (g.act === 2 && !g.buildings.workshop && g.res.timber < 4) order = ['chop', ...order];
+    if (g.act === 2 && !g.buildings.workshop && g.res.coin < 2) order = ['market', 'firewood', ...order];
+    let played = false;
+    for (const k of order) {
+      const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id));
+      if (c) { g.play(c.id); played = true; break; }
     }
-    const opts = GP.STATION_ORDER.map((id) => g.stations[id]).filter((st) => st.active && !g.isDone(st.id) && st.slots.includes(null) && g.canWork(c, st));
-    opts.sort((a, b) => (g.inputsReady(b) || b.reserved) - (g.inputsReady(a) || a.reserved) || st_order(a) - st_order(b));
-    if (opts[0]) g.assign(c.id, opts[0].id);
-  }
-  if (smart) {
-    for (const st of Object.values(g.stations)) {
-      if (st.rejecting && st.abolished.includes(st.rejecting) && g.gold > 20) g.reinstate(st.id, st.rejecting);
-      for (const p of st.processes.slice()) {
-        if (!p.audited && g.audits > 0) g.audit(st.id, p.key);
-        if (p.audited && !p.loadBearing) g.abolish(st.id, p.key);
-      }
-    }
-    if (g.gold > 60 && g.chars.length < 10) g.hire(g.rng() < 0.5 ? 'peasant' : 'squire');
+    if (!played) break;
   }
 }
-function st_order(st) { return st.def.kind === 'sub' ? 0 : st.def.kind === 'part' ? 1 : 2; }
 
-function run(seed, smart) {
-  const g = new GP.Game(seed);
-  let t = 0;
-  while (g.state === 'playing' && t < 60 * 60) {
-    if (g.ledgerPending) g.closeLedger();
-    if (Math.round(t * 10) % 20 === 0) bot(g, smart);
-    g.tick(0.1);
-    t += 0.1;
+// strategies: what to do with each change request
+const STRATS = {
+  refuseAll: (cr) => 'refuse',
+  acceptAll: (cr) => 'accept',
+  balanced: (cr) => (cr.sev >= 2 || cr.key === 'crest' ? 'refuse' : 'accept'),
+  ignore: (cr) => 'ignore',
+  smart: (cr, g) => (g.patience > GP.CONFIG.meetings - g.meeting + 2 && (g.drift() + cr.sev > 1 || cr.sev >= 2) ? 'refuse' : 'accept'),
+};
+
+function officeTurn(g, strat) {
+  const playKey = (keys, target) => {
+    for (const k of keys) { const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id, target && target.id)); if (c) { g.play(c.id, target && target.id); return true; } }
+    return false;
+  };
+  for (const cr of g.agenda.slice().sort((a, b) => b.sev - a.sev)) {
+    const want = STRATS[strat](cr, g);
+    if (want === 'refuse') { if (!playKey(['precedent', 'minutes', 'object', 'group'], cr)) playKey(['nod'], cr); }
+    else if (want === 'accept') playKey(['nod'], cr);
   }
-  return g;
+  if (g.drift() >= 1 && g.muts.length) playKey(['original']);
+  for (let guard = 0; guard < 10; guard++) {
+    const order = g.patience <= 2 ? ['flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
+    if (g.progress >= GP.CONFIG.progressNeeded) order.splice(order.indexOf('worklate'), 1);
+    if (!playKey(order)) break;
+  }
 }
 
-const N = +process.argv[2] || 40;
-for (const smart of [false, true]) {
-  let wins = 0, days = 0, rt = 0, rej = 0, falls = 0, spawned = 0, score = 0;
+function run(seed, strat, verbose) {
+  const g = new GP.Saga(seed);
+  let steps = 0;
+  const actTurns = { 1: 0, 2: 0, 3: 0 };
+  while (g.state === 'playing' && steps++ < 400) {
+    if (g.pending) {
+      if (g.pending.type === 'reward') { const pr = REWARD_PRIO[g.act]; const i = g.pending.options.map((k) => pr.indexOf(k)).reduce((best, v, j, a) => (v >= 0 && (best < 0 || v < a[best]) ? j : best), -1); g.choose(i); }
+      else if (g.pending.type === 'seizure') g.choose(strat === 'refuseAll' ? 2 : strat === 'acceptAll' ? 0 : 1);
+      else g.choose(0);
+      continue;
+    }
+    actTurns[g.act]++;
+    if (g.act < 3) villageTurn(g); else officeTurn(g, strat);
+    if (verbose) console.log(`act ${g.act} t${g.actTurn} y${g.year} grain ${g.res.grain} timber ${g.res.timber} coin ${g.res.coin} fol ${g.followers.length} vis ${g.vision} prog ${g.progress} | credit ${g.credit} fav ${g.favour} pat ${g.patience} muts ${g.muts.map((m) => m.key + m.sev).join(',')}`);
+    g.endTurn();
+  }
+  if (verbose) console.log(g.result, g.seized, g.stats);
+  return { g, actTurns };
+}
+
+const N = +process.argv[2] || 200;
+if (process.argv[3]) { run(+process.argv[3], process.argv[4] || 'balanced', true); process.exit(); }
+for (const strat of Object.keys(STRATS)) {
+  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0;
+  const names = {};
   for (let i = 0; i < N; i++) {
-    const g = run(1000 + i, smart);
-    if (g.state === 'won') { wins++; score += g.result.score; }
-    days += g.day; rt += g.redTape(); rej += g.stats.rejected; falls += g.stats.falls; spawned += g.stats.spawned;
+    const { g, actTurns } = run(1000 + i, strat);
+    if (g.state !== 'ended') { stuck++; continue; }
+    ends[g.result.kind] = (ends[g.result.kind] || 0) + 1;
+    for (const a of [1, 2, 3]) t[a] += actTurns[a];
+    prog += g.progress; cred += g.credit;
+    names[g.result.name] = (names[g.result.name] || 0) + 1;
   }
-  console.log(`${smart ? 'smart' : 'naive'} bot: win ${wins}/${N}, avg day ${(days / N).toFixed(1)}, avg RT ${(rt / N).toFixed(0)}, rejected ${(rej / N).toFixed(1)}, falls ${(falls / N).toFixed(1)}, spawned ${(spawned / N).toFixed(1)}, avg win score ${wins ? (score / wins).toFixed(0) : '-'}`);
+  const done = N - stuck;
+  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)}`);
+  console.log('   ', Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `${c}× ${n}`).join(' · '));
 }
