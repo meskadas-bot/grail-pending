@@ -33,6 +33,7 @@
     grey:   ['............', '............', '...HHHHHH...', '..HHHHHHHH..', '..H.H..H.H..'],
     band:   ['............', '............', '...HHHHHH...', '..HHHHHHHHH.', '...........H'],
     clerk:  ['............', '...HHHHHH...', '...HHHHHH...', '..HHHHHHHH..', '............'],
+    wild:   ['.H..H..H..H.', '..HHHHHHHH..', '.HHHHHHHHHH.', 'HHH......HHH', '.H........H.'],
   };
 
   // Extra pixels: [x, y, key]
@@ -56,6 +57,8 @@
     craftsman:  { head: 'cap',   pal: { H: '#6b3f1f', B: '#4f7a33', A: '#c79a5b', L: '#4a3520', V: '#8d949c', K: '#6b4d2c' }, extras: ['apron', 'hammer'] },
     artisan:    { head: 'grey',  pal: { H: '#c7c7c7', B: '#2f5d32', A: '#f2c230', L: '#3a2c1c', V: '#f2c230', K: '#6b4d2c' }, extras: ['apron', 'hammer'] },
     rebel:      { head: 'band',  pal: { H: '#c23a2b', B: '#5e8c3a', A: '#7b5a32', L: '#6b4d2c', K: '#8b6a3c' }, extras: ['pitchfork'] },
+    mad:        { head: 'wild',  pal: { H: '#e8e3d0', B: '#7d5a8c', A: '#d9a521', L: '#5c4030', K: '#8b6a3c' }, extras: ['pitchfork'] },
+    child:      { head: 'hair',  pal: { H: '#a0602c', B: '#d9b44a', A: '#c08a2e', L: '#6b4d2c' } },
     clerk:      { head: 'clerk', pal: { H: '#26222b', B: '#26222b', A: '#f6f0d8', L: '#1a171e', P: '#f6f0d8' }, extras: ['scroll'] },
   };
 

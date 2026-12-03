@@ -1,46 +1,14 @@
-// Grail Pending: canvas map, drag and drop.
+// Grail Pending: canvas map, animation, drag and drop.
 (function (root) {
   const GP = (root.GP = root.GP || {});
-  const W = 960, H = 640, SCALE = 3;
-  const SW = 12 * SCALE, SH = 16 * SCALE;
+  const W = 960, H = 640, SKY = 96;
+  const { GRID, BUILDINGS, TYPES } = GP;
 
   const COL = {
-    floor: '#e9dcc0', floorLine: '#dccba6', ink: '#3a2a1e', quiet: '#7a6650',
-    desk: '#8a5a33', deskTop: '#a8743f', deskEdge: '#5e3b20',
-    parchment: '#f6ecd2', seal: '#b3262e', gold: '#d9a521', blue: '#2f4f8f',
-    grass: '#8fae5e', grassDark: '#7c9a4f', cobble: '#b9ad97',
-    done: '#4f8a3a', warn: '#c9801e', bad: '#b3262e',
+    ink: '#3a2a1e', quiet: '#7a6650', parchment: '#f6ecd2', seal: '#b3262e', gold: '#e0b02a', blue: '#2f4f8f',
+    grass: '#86a95a', grass2: '#789c4e', grass3: '#9dbd6a', dirt: '#a5825a', done: '#4f8a3a', warn: '#c9801e', bad: '#b3262e',
   };
-
-  // Station layout (screen px).
-  const LAYOUT = {
-    grail: { x: 355, y: 14, w: 250, h: 116 },
-    handles: { x: 89, y: 14, w: 142, h: 116 },
-    bowl: { x: 75, y: 152, w: 170, h: 116 },
-    stem: { x: 395, y: 152, w: 170, h: 116 },
-    approval: { x: 715, y: 152, w: 170, h: 116 },
-    gold: { x: 14, y: 290, w: 142, h: 116 },
-    rim: { x: 164, y: 290, w: 142, h: 116 },
-    gems: { x: 334, y: 290, w: 142, h: 116 },
-    shaft: { x: 484, y: 290, w: 142, h: 116 },
-    cert: { x: 654, y: 290, w: 142, h: 116 },
-    cushion: { x: 804, y: 290, w: 142, h: 116 },
-  };
-  const YARD = { x: 8, y: 420, w: 600, h: 212 };
-  const EXIT = { x: 616, y: 500, w: 84, h: 132 };
-  const ANNEX = { x: 708, y: 420, w: 244, h: 212 };
-
-  function slotRect(sid, i) {
-    const r = LAYOUT[sid];
-    const sw = 42, gap = 4, total = 3 * sw + 2 * gap;
-    const x0 = r.x + (r.w - total) / 2;
-    return { x: x0 + i * (sw + gap), y: r.y + 38, w: sw, h: 52 };
-  }
-
-  function yardSpot(i) {
-    const cols = 12;
-    return { x: YARD.x + 22 + (i % cols) * 47, y: YARD.y + 30 + Math.floor(i / cols) * 58 };
-  }
+  const FAMILY = { goldsmith: '#e0b02a', smelter: '#e0b02a', engraver: '#e0b02a', handlery: '#e0b02a', setter: '#c0392b', questboard: '#c0392b', forge: '#c0392b', chancery: '#3b62b5', dragonoffice: '#3b62b5', weaver: '#3b62b5', altar: '#f3e9c8' };
 
   const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
@@ -49,110 +17,109 @@
       this.cv = canvas;
       this.ctx = canvas.getContext('2d');
       this.ui = ui;
-      this.pos = {}; // char id -> {x,y}
-      this.drag = null;
+      this.drag = null;       // dragging a person
+      this.buildDrag = null;  // dragging a building card { key, cell }
       this.flyers = [];
       this.floaters = [];
-      this.hoverSid = null;
       this.t = 0;
+      this.mouse = null;
       this.bindInput();
+      // Static meadow decoration, seeded.
+      let s = 7;
+      const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+      this.tufts = Array.from({ length: 260 }, () => ({ x: r() * W, y: SKY + 6 + r() * (H - SKY - 6), k: Math.floor(r() * 4) }));
+      this.clouds = Array.from({ length: 6 }, () => ({ x: r() * W, y: 10 + r() * 50, w: 40 + r() * 60, v: 4 + r() * 6 }));
     }
 
-    setGame(g) { this.g = g; this.pos = {}; this.flyers = []; this.floaters = []; this.drag = null; }
+    setGame(g) { this.g = g; this.flyers = []; this.floaters = []; this.drag = null; }
 
     // ---------- input ----------
     toLocal(e) {
       const r = this.cv.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+      return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H, over: e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom };
     }
 
-    charAt(p) {
-      // Topmost first: iterate reversed draw order.
-      const list = this.g.chars.slice().reverse();
-      for (const c of list) {
-        const q = this.pos[c.id];
-        if (q && p.x >= q.x - SW / 2 && p.x <= q.x + SW / 2 && p.y >= q.y - SH && p.y <= q.y) return c;
+    cellAt(p) {
+      const col = Math.floor((p.x - GRID.x0) / GRID.cell), row = Math.floor((p.y - GRID.y0) / GRID.cell);
+      if (col < 0 || row < 0 || col >= GRID.cols || row >= GRID.rows) return null;
+      return { col, row };
+    }
+
+    personAt(p) {
+      const list = this.g.people.slice().sort((a, b) => b.y - a.y);
+      for (const q of list) {
+        const s = this.g.isChild(q) ? 0.7 : 1;
+        if (p.x >= q.x - 12 * s && p.x <= q.x + 12 * s && p.y >= q.y - 32 * s && p.y <= q.y + 2) return q;
       }
       return null;
     }
 
-    stationAt(p) {
-      for (const sid of GP.STATION_ORDER) {
-        const st = this.g.stations[sid];
-        if (st.active && inside(p, LAYOUT[sid])) return sid;
-      }
+    buildingAt(p) {
+      for (const b of this.g.buildings) if (Math.abs(p.x - b.x) <= 30 && Math.abs(p.y - b.y) <= 30) return b;
       return null;
     }
+
+    startBuildDrag(key) { this.buildDrag = { key, cell: null }; }
 
     bindInput() {
       const cv = this.cv;
       cv.addEventListener('pointerdown', (e) => {
         if (!this.g || this.g.state !== 'playing') return;
         const p = this.toLocal(e);
-        const c = this.charAt(p);
-        if (c) {
-          this.drag = { id: c.id, start: p, moved: false, off: { x: this.pos[c.id].x - p.x, y: this.pos[c.id].y - p.y } };
+        if (this.ui.armedBuild) { // click-to-place mode; clicking something that is already there cancels it
+          const c = this.cellAt(p);
+          if (c && this.g.cellFree(c.col, c.row) && !this.personAt(p)) { this.tryPlace(this.ui.armedBuild, c); return; }
+          this.ui.arm(null);
+        }
+        const q = this.personAt(p);
+        if (q) {
+          this.drag = { id: q.id, start: p, moved: false };
           cv.setPointerCapture(e.pointerId);
           e.preventDefault();
           return;
         }
-        const sid = this.stationAt(p);
-        if (sid) this.ui.select({ kind: 'station', id: sid });
+        const b = this.buildingAt(p);
+        if (b) this.ui.select({ kind: 'building', id: b.id });
+        else this.ui.select(null);
       });
-      cv.addEventListener('pointermove', (e) => {
+      document.addEventListener('pointermove', (e) => {
+        if (!this.g) return;
         const p = this.toLocal(e);
         this.mouse = p;
+        if (this.buildDrag) { this.buildDrag.cell = p.over ? this.cellAt(p) : null; this.buildDrag.pos = p; return; }
         if (this.drag) {
-          if (Math.hypot(p.x - this.drag.start.x, p.y - this.drag.start.y) > 4) this.drag.moved = true;
-          this.pos[this.drag.id] = { x: p.x + this.drag.off.x, y: p.y + this.drag.off.y };
-          this.hoverSid = this.stationAt(p);
-        } else {
-          cv.style.cursor = this.charAt(p) ? 'grab' : this.stationAt(p) ? 'pointer' : 'default';
+          if (Math.hypot(p.x - this.drag.start.x, p.y - this.drag.start.y) > 5) this.drag.moved = true;
+          this.drag.pos = p;
+          return;
         }
+        if (p.over) cv.style.cursor = this.ui.armedBuild ? 'copy' : this.personAt(p) ? 'grab' : this.buildingAt(p) ? 'pointer' : 'default';
       });
-      const end = (e) => {
-        if (!this.drag) return;
+      document.addEventListener('pointerup', (e) => {
+        if (!this.g) return;
         const p = this.toLocal(e);
+        if (this.buildDrag) {
+          const bd = this.buildDrag;
+          this.buildDrag = null;
+          if (p.over) { const c = this.cellAt(p); if (c) this.tryPlace(bd.key, c); }
+          else if (!bd.moved) this.ui.arm(bd.key); // a click on the card arms click-to-place
+          return;
+        }
+        if (!this.drag) return;
         const d = this.drag;
         this.drag = null;
-        this.hoverSid = null;
-        if (!d.moved) { this.ui.select({ kind: 'char', id: d.id }); return; }
-        this.drop(d.id, p);
-      };
-      cv.addEventListener('pointerup', end);
-      cv.addEventListener('pointercancel', end);
+        if (!d.moved) { this.ui.select({ kind: 'person', id: d.id }); return; }
+        const b = p.over ? this.buildingAt(p) : null;
+        this.g.nudge(d.id, b ? b.id : null);
+        this.ui.select({ kind: 'person', id: d.id }, true);
+      });
+      document.addEventListener('pointermove', (e) => { if (this.buildDrag && e.buttons) this.buildDrag.moved = true; });
     }
 
-    drop(id, p) {
-      const g = this.g;
-      if (inside(p, EXIT)) { this.ui.confirmDismiss(id); return; }
-      const sid = this.stationAt(p);
-      if (sid) {
-        // Prefer the slot under the pointer, otherwise the first free one.
-        let slot = -1;
-        for (let i = 0; i < 3; i++) if (inside(p, slotRect(sid, i))) slot = i;
-        const st = g.stations[sid];
-        if (slot < 0 || (st.slots[slot] && st.slots[slot] !== id && st.slots.includes(null))) {
-          const free = st.slots.indexOf(null);
-          if (free >= 0) slot = free;
-        }
-        if (slot < 0) slot = 0;
-        g.assign(id, sid, slot);
-        this.ui.select({ kind: 'station', id: sid }, true);
-        return;
-      }
-      g.assign(id, null);
-    }
-
-    // ---------- targets ----------
-    targetOf(c, yardIndex) {
-      if (c.at) {
-        const st = this.g.stations[c.at];
-        const r = slotRect(c.at, st.slots.indexOf(c.id));
-        return { x: r.x + r.w / 2, y: r.y + r.h - 2 };
-      }
-      const s = yardSpot(yardIndex);
-      return { x: s.x + SW / 2 - 4, y: s.y + SH };
+    tryPlace(key, c) {
+      const why = this.g.canPlace(key, c.col, c.row);
+      if (why) { const cc = GP.cellCenter(c.col, c.row); this.floaters.push({ x: cc.x, y: cc.y - 30, text: why, color: COL.bad, t: 0 }); GP.sfx && GP.sfx('reject'); return; }
+      const b = this.g.place(key, c.col, c.row);
+      if (b) { this.ui.arm(null); this.ui.select({ kind: 'building', id: b.id }, true); GP.sfx && GP.sfx('stamp'); }
     }
 
     // ---------- events ----------
@@ -160,84 +127,39 @@
       const g = this.g;
       while (g.events.length) {
         const e = g.events.shift();
-        if (e.type === 'made') {
-          const a = LAYOUT[e.sid];
-          const b = e.to ? LAYOUT[e.to] : null;
-          if (b) this.flyers.push({ x0: a.x + a.w / 2, y0: a.y + 10, x1: b.x + b.w / 2, y1: b.y + b.h - 10, t: 0, kind: e.sid });
-          this.floaters.push({ x: a.x + a.w / 2, y: a.y - 6, text: 'APPROVED', color: COL.done, t: 0 });
+        const b = e.b && g.building(e.b);
+        if (e.type === 'made' && b) {
+          const to = e.to && g.building(e.to);
+          if (to) this.flyers.push({ x0: b.x, y0: b.y - 20, x1: to.x, y1: to.y - 10, t: 0 });
+          this.floaters.push({ x: b.x, y: b.y - 40, text: 'MADE!', color: COL.done, t: 0 });
           GP.sfx && GP.sfx('stamp');
-        } else if (e.type === 'reject') {
-          const a = LAYOUT[e.sid];
-          this.floaters.push({ x: a.x + a.w / 2, y: a.y - 6, text: 'REJECTED', color: COL.bad, t: 0 });
-          GP.sfx && GP.sfx('reject');
-        } else if (e.type === 'spawn') {
-          if (e.sid) { const a = LAYOUT[e.sid]; this.floaters.push({ x: a.x + a.w / 2, y: a.y - 6, text: '+PAPERWORK', color: COL.warn, t: 0 }); }
-          GP.sfx && GP.sfx('spawn');
-        } else if (e.type === 'abolish') {
-          const a = LAYOUT[e.sid]; this.floaters.push({ x: a.x + a.w / 2, y: a.y - 6, text: 'ABOLISHED', color: COL.blue, t: 0 });
-          GP.sfx && GP.sfx('abolish');
-        } else if (e.type === 'promote') GP.sfx && GP.sfx('promote');
-        else if (e.type === 'fall') GP.sfx && GP.sfx('fall');
-        else if (e.type === 'decree') GP.sfx && GP.sfx('decree');
-        else if (e.type === 'win') GP.sfx && GP.sfx('win');
-        else if (e.type === 'lose') GP.sfx && GP.sfx('lose');
+        } else if (e.type === 'reject' && b) { this.floaters.push({ x: b.x, y: b.y - 40, text: 'REJECTED', color: COL.bad, t: 0 }); GP.sfx && GP.sfx('reject'); }
+        else if (e.type === 'spawn') { if (b) this.floaters.push({ x: b.x, y: b.y - 40, text: '+PAPERWORK', color: COL.warn, t: 0 }); GP.sfx && GP.sfx('spawn'); }
+        else if (e.type === 'abolish' && b) { this.floaters.push({ x: b.x, y: b.y - 40, text: 'ABOLISHED', color: COL.blue, t: 0 }); GP.sfx && GP.sfx('abolish'); }
+        else if (e.type === 'built' && b) { this.floaters.push({ x: b.x, y: b.y - 40, text: 'BUILT!', color: COL.done, t: 0 }); GP.sfx && GP.sfx('promote'); }
+        else if (GP.sfx && ['promote', 'fall', 'decree', 'win', 'lose', 'birth', 'death', 'arrive'].includes(e.type)) GP.sfx(e.type);
       }
     }
 
     // ---------- drawing ----------
     frame(dt) {
-      const g = this.g, ctx = this.ctx;
+      const ctx = this.ctx;
       this.t += dt;
       this.consumeEvents();
       ctx.imageSmoothingEnabled = false;
-      this.drawBackground();
-      this.drawLinks();
-      for (const sid of GP.STATION_ORDER) if (g.stations[sid].active) this.drawStation(sid);
+      this.drawSky(dt);
+      this.drawGround();
+      if (this.buildDrag || this.ui.armedBuild) this.drawGridHint();
+      const items = [];
+      for (const b of this.g.buildings) items.push({ y: b.y + 26, draw: () => this.drawBuilding(b) });
+      items.push({ y: this.g.campfire.y + 10, draw: () => this.drawCampfire() });
+      for (const p of this.g.people) items.push({ y: p.y, draw: () => this.drawPerson(p) });
+      items.sort((a, b) => a.y - b.y).forEach((i) => i.draw());
       this.drawFlyers(dt);
-      this.drawChars(dt);
+      this.drawBuildGhost();
+      this.drawDragPerson();
+      for (const p of this.g.people) if (p.bark) this.drawBubble(p.bark.text, p.x, p.y - (this.g.isChild(p) ? 26 : 36));
       this.drawFloaters(dt);
-    }
-
-    drawBackground() {
-      const ctx = this.ctx;
-      ctx.fillStyle = COL.floor;
-      ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = COL.floorLine;
-      for (let y = 0; y < 410; y += 24) for (let x = (y / 24) % 2 ? 0 : 24; x < W; x += 48) ctx.fillRect(x, y, 24, 1);
-      for (let y = 0; y < 410; y += 24) ctx.fillRect(0, y, W, 1);
-      // courtyard
-      ctx.fillStyle = COL.cobble;
-      ctx.fillRect(0, 412, W, H - 412);
-      ctx.fillStyle = COL.grass;
-      ctx.fillRect(YARD.x, YARD.y, YARD.w, YARD.h);
-      ctx.fillStyle = COL.grassDark;
-      for (let i = 0; i < 140; i++) {
-        const x = YARD.x + ((i * 97) % YARD.w), y = YARD.y + ((i * 53) % YARD.h);
-        ctx.fillRect(x, y, 3, 3);
-      }
-      this.label('COURTYARD  (idle knights gamble, idle villagers rest)', YARD.x + 8, YARD.y + 14, COL.ink, 'left');
-      // exit door
-      ctx.fillStyle = '#6b4a2e'; ctx.fillRect(EXIT.x, EXIT.y, EXIT.w, EXIT.h);
-      ctx.fillStyle = '#4a321f'; ctx.fillRect(EXIT.x + 8, EXIT.y + 24, EXIT.w - 16, EXIT.h - 24);
-      ctx.fillStyle = COL.gold; ctx.fillRect(EXIT.x + EXIT.w - 22, EXIT.y + 76, 6, 6);
-      this.label('DISMISSAL', EXIT.x + EXIT.w / 2, EXIT.y + 12, COL.parchment, 'center');
-      this.label('drag here', EXIT.x + EXIT.w / 2, EXIT.y + 22, '#e6d2a8', 'center', 13);
-      // annex
-      ctx.fillStyle = '#d9c9a7'; ctx.fillRect(ANNEX.x, ANNEX.y, ANNEX.w, ANNEX.h);
-      ctx.strokeStyle = COL.deskEdge; ctx.lineWidth = 2; ctx.strokeRect(ANNEX.x + 1, ANNEX.y + 1, ANNEX.w - 2, ANNEX.h - 2);
-      this.label('THE ANNEX', ANNEX.x + 8, ANNEX.y + 14, COL.ink, 'left');
-      this.label('spawned staff: wages + red tape', ANNEX.x + 8, ANNEX.y + 28, COL.quiet, 'left', 14);
-      const g = this.g;
-      g.staffers.forEach((s, i) => {
-        const x = ANNEX.x + 14 + (i % 5) * 46, y = ANNEX.y + 40 + Math.floor(i / 5) * 62;
-        const bob = Math.sin(this.t * 2 + i) > 0.9 ? -2 : 0;
-        ctx.drawImage(GP.sprite('clerk', SCALE), x, y + bob);
-        // paper pile
-        ctx.fillStyle = COL.parchment;
-        const pile = 2 + ((i * 3) % 4);
-        for (let k = 0; k < pile; k++) ctx.fillRect(x + 30, y + 40 - k * 3, 12, 2);
-      });
-      if (!g.staffers.length) this.label('(empty, for now)', ANNEX.x + ANNEX.w / 2, ANNEX.y + 110, COL.quiet, 'center', 16);
     }
 
     label(text, x, y, color, align, size, maxW) {
@@ -249,131 +171,284 @@
       if (maxW) ctx.fillText(text, x, y, maxW); else ctx.fillText(text, x, y);
     }
 
-    drawLinks() {
+    outlined(text, x, y, color, size) {
+      const ctx = this.ctx;
+      ctx.font = `${size || 16}px VT323, monospace`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(30,20,10,0.8)'; ctx.strokeText(text, x, y);
+      ctx.fillStyle = color; ctx.fillText(text, x, y);
+    }
+
+    grailProgress() {
+      const g = this.g;
+      const total = Object.keys(GP.ITEMS).reduce((a, k) => (k === 'handles' && !g.extraNeeds.handles ? a : a + g.required(k)), 0);
+      const made = Object.entries(g.made).reduce((a, [k, n]) => a + Math.min(n, g.required(k)), 0);
+      return total ? made / total : 0;
+    }
+
+    drawSky(dt) {
       const ctx = this.ctx, g = this.g;
-      ctx.lineWidth = 3;
-      for (const sid of GP.STATION_ORDER) {
-        const st = g.stations[sid];
-        if (!st.active || !st.def.parent) continue;
-        const a = LAYOUT[sid], b = LAYOUT[st.def.parent];
-        const ax = a.x + a.w / 2, ay = a.y, bx = b.x + b.w / 2, by = b.y + b.h;
-        ctx.strokeStyle = g.isDone(sid) ? COL.done : '#b59d76';
-        ctx.setLineDash(g.isDone(sid) ? [] : [6, 4]);
-        ctx.beginPath();
-        if (sid === 'handles') { ctx.moveTo(ax, a.y + a.h + 4); ctx.lineTo(bx, b.y); }
-        else if (Math.abs(ax - bx) < 2) { ctx.moveTo(ax, ay); ctx.lineTo(bx, by); }
-        else { const my = (ay + by) / 2; ctx.moveTo(ax, ay); ctx.lineTo(ax, my); ctx.lineTo(bx, my); ctx.lineTo(bx, by); }
-        ctx.stroke();
+      const grd = ctx.createLinearGradient(0, 0, 0, SKY);
+      grd.addColorStop(0, '#5b78b8'); grd.addColorStop(1, '#bcd3e6');
+      ctx.fillStyle = grd; ctx.fillRect(0, 0, W, SKY);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      for (const c of this.clouds) {
+        c.x += c.v * dt; if (c.x > W + 60) c.x = -c.w - 20;
+        ctx.fillRect(c.x, c.y, c.w, 8); ctx.fillRect(c.x + 8, c.y - 6, c.w - 20, 6); ctx.fillRect(c.x + 4, c.y + 8, c.w - 10, 4);
       }
-      ctx.setLineDash([]);
+      // The Grail: a vision that grows more solid as it gets built.
+      const prog = this.grailProgress();
+      const done = g.state === 'won';
+      const alpha = done ? 1 : 0.22 + (g.chartered ? 0.25 : 0) + prog * 0.5;
+      const cx = 480, cy = 44 + Math.sin(this.t * 1.3) * 3, s = 4;
+      ctx.save();
+      ctx.globalAlpha = alpha * (0.85 + Math.sin(this.t * 2.1) * 0.15);
+      ctx.fillStyle = 'rgba(255,236,150,0.35)';
+      ctx.beginPath(); ctx.arc(cx, cy, 42 + Math.sin(this.t * 2) * 3, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = alpha;
+      const cup = [
+        '..GGGGGGGGGGGG..', '.GYYYYYYYYYYYYG.', '.GYYYYYYYYYYYYG.', '..GYYYYYYYYYYG..', '..GYYYRYYBYYYG..', '...GYYYYYYYYG...',
+        '....GGYYYYGG....', '......GYYG......', '......GYYG......', '......GRYG......', '......GYYG......', '....GGYYYYGG....', '...GYYYYYYYYG...', '...GGGGGGGGGG...'];
+      const pal = { G: '#b8860b', Y: '#f5cf3a', R: '#c0392b', B: '#3b62b5' };
+      cup.forEach((row, y) => row.split('').forEach((ch, x) => { if (ch !== '.') { ctx.fillStyle = pal[ch]; ctx.fillRect(cx - 32 + x * s, cy - 28 + y * s, s, s); } }));
+      // sparkles
+      for (let i = 0; i < 6; i++) {
+        const a = this.t * 0.8 + i * 1.05, r = 50 + Math.sin(this.t * 1.7 + i) * 6;
+        ctx.fillStyle = '#fff6c8';
+        ctx.fillRect(cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.5, 2, 2);
+      }
+      ctx.restore();
+      const caption = done ? 'The Holy Grail. Real at last.' : g.chartered ? `The Grail: commissioned by the King (${Math.round(prog * 100)}% built)` : 'The Grail: a vision only Mad Wat can see';
+      this.outlined(caption, cx + 200, 20, '#fff6d8', 18);
     }
 
-    drawStation(sid) {
-      const ctx = this.ctx, g = this.g, st = g.stations[sid], r = LAYOUT[sid];
-      const status = g.status(sid);
-      const selected = this.ui.selected && this.ui.selected.kind === 'station' && this.ui.selected.id === sid;
-      // desk body
-      ctx.fillStyle = COL.deskEdge; ctx.fillRect(r.x, r.y + 4, r.w, r.h);
-      ctx.fillStyle = sid === 'grail' ? '#9a6a2c' : COL.desk; ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.fillStyle = COL.deskTop; ctx.fillRect(r.x + 3, r.y + 3, r.w - 6, 16);
-      // status border
-      const border = { done: COL.done, rejecting: COL.bad, waiting: '#8d7b62', idle: COL.warn, working: COL.gold, inactive: '#555' }[status];
-      ctx.strokeStyle = selected ? '#fff6d8' : border;
-      ctx.lineWidth = selected ? 4 : 3;
-      ctx.strokeRect(r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3);
-      if (this.drag && this.hoverSid === sid) {
-        const c = g.char(this.drag.id);
-        ctx.fillStyle = g.canWork(c, st) ? 'rgba(120,200,90,0.25)' : 'rgba(220,60,60,0.25)';
-        ctx.fillRect(r.x, r.y, r.w, r.h);
+    drawGround() {
+      const ctx = this.ctx;
+      ctx.fillStyle = COL.grass; ctx.fillRect(0, SKY, W, H - SKY);
+      ctx.fillStyle = '#6f8f47'; ctx.fillRect(0, SKY, W, 3);
+      const cols = [COL.grass2, COL.grass3, '#e9e2a0', '#d98fa6'];
+      for (const t of this.tufts) {
+        ctx.fillStyle = cols[t.k];
+        if (t.k < 2) { ctx.fillRect(t.x, t.y, 2, 4); ctx.fillRect(t.x + 3, t.y + 1, 2, 3); }
+        else ctx.fillRect(t.x, t.y, 3, 3);
       }
-      this.label(st.def.name, r.x + r.w / 2, r.y + 11, '#fff6d8', 'center', sid === 'grail' ? 18 : 16, r.w - 10);
+      // a worn path to the campfire
+      const cf = this.g.campfire;
+      ctx.fillStyle = 'rgba(165,130,90,0.35)';
+      ctx.beginPath(); ctx.ellipse(cf.x, cf.y + 14, 58, 24, 0, 0, Math.PI * 2); ctx.fill();
+    }
 
-      // process scrolls along the top-right, paper stacks grow with bureaucracy
-      st.processes.forEach((p, i) => {
-        const x = r.x + 6 + i * 15, y = r.y + 22;
-        ctx.fillStyle = COL.parchment; ctx.fillRect(x, y, 12, 12);
-        ctx.fillStyle = '#d6c39a'; ctx.fillRect(x, y, 12, 2); ctx.fillRect(x, y + 10, 12, 2);
-        if (p.audited) { ctx.fillStyle = p.loadBearing ? COL.seal : '#8d8d8d'; ctx.fillRect(x + 4, y + 4, 4, 4); }
-        else { ctx.fillStyle = COL.ink; ctx.font = '12px VT323, monospace'; ctx.textAlign = 'center'; ctx.fillText('?', x + 6, y + 7); }
-        if (g.isRequired(sid, p.key)) { ctx.strokeStyle = COL.seal; ctx.lineWidth = 1; ctx.strokeRect(x - 0.5, y - 0.5, 13, 13); }
+    drawGridHint() {
+      const ctx = this.ctx, g = this.g;
+      for (let r = 0; r < GRID.rows; r++) for (let c = 0; c < GRID.cols; c++) {
+        const x = GRID.x0 + c * GRID.cell, y = GRID.y0 + r * GRID.cell;
+        ctx.strokeStyle = g.cellFree(c, r) ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.0)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 3.5, y + 3.5, GRID.cell - 7, GRID.cell - 7);
+      }
+    }
+
+    drawBuildGhost() {
+      const key = this.buildDrag ? this.buildDrag.key : this.ui.armedBuild;
+      if (!key || !this.mouse || !this.mouse.over) return;
+      const c = this.cellAt(this.mouse);
+      const ctx = this.ctx;
+      if (!c) return;
+      const cc = GP.cellCenter(c.col, c.row);
+      const ok = !this.g.canPlace(key, c.col, c.row);
+      ctx.save();
+      ctx.globalAlpha = 0.6;
+      this.drawArt(key, cc.x, cc.y, true);
+      ctx.restore();
+      ctx.strokeStyle = ok ? '#c8f7a0' : COL.bad; ctx.lineWidth = 3;
+      ctx.strokeRect(cc.x - 30, cc.y - 30, 60, 60);
+      this.outlined(ok ? BUILDINGS[key].name : this.g.canPlace(key, c.col, c.row), cc.x, cc.y - 38, ok ? '#fff6d8' : '#ffb3b3', 15);
+    }
+
+    drawCampfire() {
+      const ctx = this.ctx, cf = this.g.campfire, t = this.t;
+      // food sacks pile up with the food store
+      const sacks = Math.min(8, Math.floor(this.g.res.food / 8));
+      for (let i = 0; i < sacks; i++) {
+        const x = cf.x + 22 + (i % 4) * 7, y = cf.y + 6 - Math.floor(i / 4) * 6;
+        ctx.fillStyle = '#c9a66b'; ctx.fillRect(x, y, 7, 7); ctx.fillStyle = '#9b7a45'; ctx.fillRect(x + 2, y, 3, 2);
+      }
+      ctx.fillStyle = '#6b4a2e'; ctx.fillRect(cf.x - 12, cf.y + 6, 24, 5); ctx.fillRect(cf.x - 8, cf.y + 2, 16, 4);
+      const f = Math.sin(t * 12) > 0 ? 1 : 0;
+      ctx.fillStyle = '#e8641f'; ctx.fillRect(cf.x - 7, cf.y - 6 + f, 14, 9);
+      ctx.fillStyle = '#f5b83a'; ctx.fillRect(cf.x - 4, cf.y - 11 - f, 8, 9);
+      ctx.fillStyle = '#fff1a8'; ctx.fillRect(cf.x - 2, cf.y - 5, 4, 5);
+      ctx.fillStyle = 'rgba(200,200,200,0.4)'; ctx.fillRect(cf.x - 2 + Math.sin(t * 2) * 3, cf.y - 22 - (t * 10) % 10, 4, 4);
+    }
+
+    // Pixel-art buildings, all drawn from rectangles.
+    drawArt(key, x, y, ghost) {
+      const ctx = this.ctx, t = this.t;
+      const R = (c, a, b, w, h) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x + a), Math.round(y + b), w, h); };
+      const roof = (c, c2, top, half, h) => { for (let i = 0; i < h; i++) { const w = Math.round((half * 2 * (i + 1)) / h); R(i % 2 ? c2 : c, -w / 2, top + i, w, 1); } };
+      const house = (wall, roofC, roofC2, w = 40, h = 20, top = -12) => {
+        R('rgba(0,0,0,0.2)', -w / 2 + 3, top + 14 + h, w, 4);
+        R(wall, -w / 2, top + 14, w, h);
+        roof(roofC, roofC2, top - 6, w / 2 + 4, 20);
+        R('#4a321f', -5, top + 14 + h - 12, 10, 12);
+      };
+      switch (key) {
+        case 'woodcutter':
+          house('#8a5a33', '#6b3f1f', '#5a341a', 34, 18);
+          for (let i = 0; i < 3; i++) R('#a8743f', 18, 6 + i * 5, 10, 4), R('#d9b07a', 26, 6 + i * 5, 2, 4);
+          R('#6b4a2e', -28, 12, 8, 6); R('#9aa0a8', -26, 6, 2, 6);
+          break;
+        case 'field':
+          R('#7a5a36', -28, -22, 56, 48);
+          for (let i = 0; i < 6; i++) {
+            R('#6a4b2c', -28, -20 + i * 8, 56, 2);
+            for (let j = 0; j < 7; j++) { const sway = Math.sin(t * 2 + i + j) > 0.6 ? 1 : 0; R(i % 2 ? '#d9c24a' : '#8fbf4a', -25 + j * 8 + sway, -18 + i * 8, 3, 5); }
+          }
+          break;
+        case 'hut':
+          house('#c9ab7a', '#d8b552', '#bf9a3c', 36, 18);
+          R('#6b4a2e', 10, -4, 6, 6);
+          break;
+        case 'quarry':
+          R('#8d8478', -26, -6, 52, 30); R('#a59c90', -20, -14, 28, 12); R('#b8b0a4', -8, -20, 18, 10);
+          R('#6e665c', -26, 20, 52, 4);
+          R('#c9c2b6', 10, 6, 10, 8); R('#c9c2b6', -18, 8, 8, 6);
+          break;
+        case 'mine':
+          for (let i = 0; i < 14; i++) R('#7c6a4f', -28 + i * 2, -10 + Math.abs(7 - i) * 2 - 4, 56 - i * 4, 2);
+          R('#6e5b40', -28, -6, 56, 30);
+          R('#2a2018', -9, 0, 18, 24); R('#8a5a33', -11, -2, 22, 3); R('#8a5a33', -11, -2, 3, 26); R('#8a5a33', 8, -2, 3, 26);
+          R('#5a4a3a', 14, 16, 12, 6); R('#e0b02a', 16, 12, 8, 4);
+          break;
+        case 'workshop':
+          house('#b0835a', '#8b3a2a', '#7a2f22', 42, 20);
+          R('#5a5a62', 16, 14, 12, 4); R('#5a5a62', 20, 18, 4, 6);
+          if (!ghost) R('rgba(200,200,200,0.5)', -14 + Math.sin(t * 2) * 2, -26 - (t * 8) % 8, 4, 4);
+          break;
+        case 'yard':
+          for (let i = 0; i < 7; i++) { R('#8a5a33', -28 + i * 9, -14, 3, 38); }
+          R('#a8743f', -28, -8, 58, 2); R('#a8743f', -28, 12, 58, 2);
+          R('#d8b552', -6, -10, 10, 20); R('#c0302b', -4, -6, 6, 4); R('#8a5a33', -2, 10, 2, 10);
+          R('#f6ecd2', 14, -6, 10, 10); R('#c0302b', 16, -4, 6, 6); R('#f6ecd2', 18, -2, 2, 2);
+          break;
+        case 'townhall':
+          R('rgba(0,0,0,0.2)', -26, 26, 54, 4);
+          R('#b9ad97', -26, -6, 52, 32); R('#a3967e', -26, -6, 52, 3);
+          roof('#3b62b5', '#2f4f8f', -24, 30, 18);
+          R('#f6ecd2', -4, -18, 8, 8); R(COL.ink, 0, -16, 1, 4); R(COL.ink, 0, -14, 3, 1);
+          R('#4a321f', -6, 12, 12, 14);
+          R('#6b4a2e', 22, -34, 2, 16); R(Math.sin(t * 4) > 0 ? '#c0302b' : '#a8262b', 24, -34, 10, 6);
+          for (const wx of [-20, 12]) R('#5a7fae', wx, 2, 6, 6);
+          break;
+        case 'altar':
+          R('rgba(255,236,150,0.35)', -28, -28, 56, 56);
+          R('#e8e0cc', -22, 4, 44, 20); R('#cfc5ad', -22, 20, 44, 4); R('#e8e0cc', -16, -2, 32, 6);
+          R('#b3262e', -16, 4, 32, 4);
+          for (const cx of [-18, 16]) { R('#f6ecd2', cx, -14, 3, 10); R(Math.sin(t * 9 + cx) > 0 ? '#f5b83a' : '#e8641f', cx, -18, 3, 4); }
+          break;
+        default: {
+          // Grail workshops: stone house with a banner in their family colour.
+          const fam = FAMILY[key] || '#999';
+          house('#b9ad97', '#7a6e62', '#6e6258', 42, 20);
+          R('#6b4a2e', 22, -30, 2, 30); R(fam, 24, -30, 8, 14); R('#000', 24, -16, 8, 1);
+          const icon = { goldsmith: 'cup', smelter: 'bar', engraver: 'ring', handlery: 'ring', setter: 'cup', questboard: 'gem', forge: 'bar', chancery: 'scroll', dragonoffice: 'scroll', weaver: 'cloth' }[key];
+          R('#f6ecd2', -9, -2, 18, 12);
+          if (icon === 'cup') { R(fam, -5, 0, 10, 3); R(fam, -1, 3, 2, 4); R(fam, -4, 7, 8, 2); }
+          if (icon === 'bar') R(fam === '#e0b02a' ? fam : '#8d949c', -6, 3, 12, 4);
+          if (icon === 'ring') { R(fam, -4, 1, 8, 2); R(fam, -4, 7, 8, 2); R(fam, -5, 2, 2, 6); R(fam, 3, 2, 2, 6); }
+          if (icon === 'gem') { R('#c0392b', -3, 1, 6, 2); R('#c0392b', -4, 3, 8, 3); R('#c0392b', -2, 6, 4, 2); }
+          if (icon === 'scroll') { R('#d6c39a', -6, 1, 12, 8); R('#b3262e', 0, 6, 3, 3); }
+          if (icon === 'cloth') { R('#6c3b8f', -6, 2, 12, 7); R('#f2c230', -6, 2, 12, 1); }
+        }
+      }
+    }
+
+    drawBuilding(b) {
+      const ctx = this.ctx, g = this.g;
+      const sel = this.ui.selected && this.ui.selected.kind === 'building' && this.ui.selected.id === b.id;
+      const hover = this.drag && this.drag.moved && this.drag.pos && Math.abs(this.drag.pos.x - b.x) <= 30 && Math.abs(this.drag.pos.y - b.y) <= 30;
+      if (sel || hover) {
+        let ok = true;
+        if (hover) { const p = g.person(this.drag.id); ok = p && g.canWork(p, b); }
+        ctx.fillStyle = hover ? (ok ? 'rgba(200,255,160,0.35)' : 'rgba(255,120,120,0.35)') : 'rgba(255,246,216,0.3)';
+        ctx.fillRect(b.x - 31, b.y - 31, 62, 62);
+      }
+      if (!b.built) {
+        ctx.save(); ctx.globalAlpha = 0.35; this.drawArt(b.key, b.x, b.y, true); ctx.restore();
+        // scaffolding
+        ctx.fillStyle = '#a8743f';
+        for (const sx of [-24, -8, 8, 22]) ctx.fillRect(b.x + sx, b.y - 22, 2, 46);
+        ctx.fillRect(b.x - 26, b.y - 6, 52, 2); ctx.fillRect(b.x - 26, b.y + 10, 52, 2);
+        const f = b.buildProgress / b.def.work;
+        ctx.fillStyle = '#3d2817'; ctx.fillRect(b.x - 24, b.y + 26, 48, 5);
+        ctx.fillStyle = COL.gold; ctx.fillRect(b.x - 24, b.y + 26, 48 * f, 5);
+        this.outlined(g.assignedTo(b).length ? 'building…' : 'waiting for builders', b.x, b.y - 30, '#fff6d8', 14);
+        return;
+      }
+      this.drawArt(b.key, b.x, b.y);
+      // paperwork stacks on the building, one scroll per process
+      b.processes.forEach((p, i) => {
+        const px = b.x - 28 + i * 7, py = b.y - 30;
+        ctx.fillStyle = COL.parchment; ctx.fillRect(px, py, 6, 8);
+        ctx.fillStyle = p.audited ? (p.loadBearing ? COL.seal : '#8d8d8d') : '#d6c39a'; ctx.fillRect(px + 1, py + 3, 4, 2);
       });
-      if (st.rejecting) {
-        ctx.fillStyle = COL.bad; ctx.fillRect(r.x + r.w - 62, r.y + 22, 58, 13);
-        this.label('REJECTING', r.x + r.w - 33, r.y + 29, '#fff', 'center', 14);
+      if (b.rejecting) this.outlined('REJECTED', b.x, b.y - 2, '#ff8080', 16);
+      if (b.def.kind === 'grail') {
+        const d = b.def;
+        if (b.reserved) {
+          ctx.fillStyle = '#3d2817'; ctx.fillRect(b.x - 24, b.y + 26, 48, 5);
+          ctx.fillStyle = COL.gold; ctx.fillRect(b.x - 24, b.y + 26, 48 * Math.min(1, b.progress / d.unitWork), 5);
+        } else if (g.need(b) <= 0) this.outlined('✔ done', b.x, b.y + 30, '#c8f7a0', 14);
       }
-      // slots
-      for (let i = 0; i < 3; i++) {
-        const s = slotRect(sid, i);
-        ctx.fillStyle = 'rgba(0,0,0,0.22)';
-        ctx.fillRect(s.x, s.y, s.w, s.h);
-      }
-      // progress
-      const px = r.x + 8, py = r.y + 94, pw = r.w - 16;
-      ctx.fillStyle = '#3d2817'; ctx.fillRect(px, py, pw, 7);
-      const frac = st.reserved ? Math.min(1, st.progress / st.def.work) : status === 'done' ? 1 : 0;
-      ctx.fillStyle = status === 'done' ? COL.done : st.rejecting ? COL.bad : COL.gold;
-      ctx.fillRect(px, py, pw * frac, 7);
-      // inputs / output line
-      let line;
-      if (status === 'done') line = st.def.kind === 'grail' ? 'COMPLETE' : 'quota met';
-      else if (Object.keys(st.needs).length) line = Object.entries(st.needs).map(([k, n]) => `${GP.STATIONS[k].short} ${Math.min(st.buffer[k] || 0, n)}/${n}`).join('  ') + (st.reserved ? '  ▶' : '');
-      else line = `need ${g.need(sid)} more`;
-      if (status === 'idle' && !st.slots.some(Boolean)) line = 'nobody here';
-      this.label(line, r.x + r.w / 2, r.y + 108, '#f3e3bf', 'center', 15, r.w - 8);
-      if (sid === 'grail' && status !== 'done') {
-        // the Grail itself, a little gold cup
-        const cx = r.x + r.w - 20, cy = r.y + 30;
-        ctx.fillStyle = COL.gold;
-        ctx.fillRect(cx - 7, cy, 14, 4); ctx.fillRect(cx - 5, cy + 4, 10, 3); ctx.fillRect(cx - 1, cy + 7, 2, 5); ctx.fillRect(cx - 5, cy + 12, 10, 2);
+      if (sel || (this.mouse && this.mouse.over && Math.abs(this.mouse.x - b.x) < 30 && Math.abs(this.mouse.y - b.y) < 30)) this.outlined(b.def.name, b.x, b.y - 40, '#fff6d8', 16);
+    }
+
+    drawPerson(p) {
+      const ctx = this.ctx, g = this.g;
+      if (this.drag && this.drag.moved && this.drag.id === p.id) return;
+      const child = g.isChild(p);
+      const sprite = GP.sprite(child ? 'child' : p.mad ? 'mad' : p.type, 2);
+      const s = child ? 0.7 : 1;
+      const w = 24 * s, h = 32 * s;
+      const walking = p.state === 'walk';
+      const working = p.state === 'work';
+      const bob = walking ? (Math.sin(this.t * 14 + p.id) > 0 ? -1 : 0) : working ? (Math.sin(this.t * 9 + p.id) > 0.3 ? -2 : 0) : 0;
+      const wob = p.type === 'drunkard' ? Math.sin(this.t * 3 + p.id) * 2 : 0;
+      const x = Math.round(p.x - w / 2 + wob), y = Math.round(p.y - h + bob);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(Math.round(p.x - 7 * s), Math.round(p.y - 2), Math.round(14 * s), 3);
+      if (p.state === 'sleep') {
+        ctx.save(); ctx.translate(p.x, p.y - 6); ctx.rotate(-Math.PI / 2); ctx.drawImage(sprite, -h / 2, -w / 2, h, w); ctx.restore();
+        this.outlined('z'.repeat(1 + (Math.floor(this.t * 2) % 3)), p.x + 10, p.y - 22, '#ffffff', 14);
+      } else ctx.drawImage(sprite, x, y, w, h);
+      if (p.age > GP.CONFIG.elderFrom && !child) { ctx.fillStyle = '#e8e8e8'; ctx.fillRect(x + 6, y + 4, 12, 2); }
+      const sel = this.ui.selected && this.ui.selected.kind === 'person' && this.ui.selected.id === p.id;
+      if (sel) { ctx.strokeStyle = '#fff6d8'; ctx.lineWidth = 2; ctx.strokeRect(x - 2, y - 2, w + 4, h + 6); }
+      if (p.state === 'gamble') { ctx.fillStyle = '#fff'; ctx.fillRect(x + w, y + h - 8, 5, 5); ctx.fillStyle = '#000'; ctx.fillRect(x + w + 2, y + h - 6, 1, 1); }
+      if (p.state === 'preach') this.outlined('!', x + w / 2, y - 6, '#ffe36e', 18);
+      if (p.strike > 0) this.outlined('ON STRIKE', p.x, y - 6, '#ff8080', 13);
+      if (p.starve > 0) this.outlined('hungry', p.x, y - 6, '#ffb3b3', 13);
+      if (p.nudge && !child) { ctx.fillStyle = COL.gold; ctx.fillRect(x + w - 3, y - 1, 4, 4); }
+      const vb = Math.min(1, p.vice / 100);
+      if (vb > 0.4 && p.type !== 'clerk') {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x + 2, y + h + 1, w - 4, 3);
+        ctx.fillStyle = vb > 0.75 ? COL.bad : COL.warn; ctx.fillRect(x + 2, y + h + 1, (w - 4) * vb, 3);
       }
     }
 
-    drawChars(dt) {
-      const g = this.g, ctx = this.ctx;
-      let yi = 0;
-      const order = g.chars.slice().sort((a, b) => (this.drag && a.id === this.drag.id) - (this.drag && b.id === this.drag.id));
-      for (const c of g.chars) {
-        const target = this.targetOf(c, c.at ? 0 : yi++);
-        if (!this.pos[c.id]) this.pos[c.id] = { x: target.x, y: target.y };
-        if (!this.drag || this.drag.id !== c.id) {
-          const p = this.pos[c.id];
-          const k = Math.min(1, dt * 8);
-          p.x += (target.x - p.x) * k;
-          p.y += (target.y - p.y) * k;
-        }
-      }
-      for (const c of order) {
-        const p = this.pos[c.id];
-        const st = c.at ? g.stations[c.at] : null;
-        const working = st && g.canWork(c, st) && g.status(c.at) === 'working' && c.strike <= 0;
-        const bob = working ? (Math.sin(this.t * 10 + c.id) > 0 ? -2 : 0) : 0;
-        const wobble = c.type === 'drunkard' ? Math.sin(this.t * 3 + c.id) * 2 : 0;
-        const x = Math.round(p.x - SW / 2 + wobble), y = Math.round(p.y - SH + bob);
-        // shadow
-        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x + 6, Math.round(p.y) - 3, SW - 12, 4);
-        ctx.globalAlpha = st && !g.canWork(c, st) ? 0.6 : 1;
-        ctx.drawImage(GP.sprite(c.type, SCALE), x, y);
-        ctx.globalAlpha = 1;
-        if (st && !g.canWork(c, st)) this.label('✗', x + SW - 2, y + 4, COL.bad, 'center', 18);
-        if (c.strike > 0) this.label('STRIKE', x + SW / 2, y - 4, COL.bad, 'center', 14);
-        // vice bar
-        const vb = Math.min(1, c.vice / 100);
-        if (vb > 0.05) {
-          ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x + 2, y + SH + 1, SW - 4, 3);
-          ctx.fillStyle = vb > 0.75 ? COL.bad : vb > 0.45 ? COL.warn : '#c9b27a';
-          ctx.fillRect(x + 2, y + SH + 1, (SW - 4) * vb, 3);
-        }
-        const selected = this.ui.selected && this.ui.selected.kind === 'char' && this.ui.selected.id === c.id;
-        if (selected) { ctx.strokeStyle = '#fff6d8'; ctx.lineWidth = 2; ctx.strokeRect(x - 2, y - 2, SW + 4, SH + 8); }
-      }
-      // barks drawn last so they sit on top
-      for (const c of g.chars) if (c.bark) this.drawBubble(c.bark.text, this.pos[c.id].x, this.pos[c.id].y - SH - 6);
+    drawDragPerson() {
+      if (!this.drag || !this.drag.moved || !this.drag.pos) return;
+      const p = this.g.person(this.drag.id);
+      if (!p) return;
+      const sp = GP.sprite(this.g.isChild(p) ? 'child' : p.mad ? 'mad' : p.type, 2);
+      this.ctx.drawImage(sp, this.drag.pos.x - 12, this.drag.pos.y - 28, 24, 32);
+      const b = this.buildingAt(this.drag.pos);
+      this.outlined(b ? `Nudge to ${b.def.name}` : 'Let them decide', this.drag.pos.x, this.drag.pos.y - 36, '#fff6d8', 15);
     }
 
     drawBubble(text, x, y) {
       const ctx = this.ctx;
       ctx.font = '15px VT323, monospace';
-      const w = Math.min(220, ctx.measureText(text).width + 12);
+      const w = Math.min(230, ctx.measureText(text).width + 12);
       const bx = Math.max(4, Math.min(W - w - 4, x - w / 2)), by = Math.max(2, y - 18);
       ctx.fillStyle = '#fffaf0'; ctx.fillRect(bx, by, w, 18);
       ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, 17);
@@ -384,20 +459,20 @@
 
     drawFlyers(dt) {
       const ctx = this.ctx;
-      this.flyers = this.flyers.filter((f) => (f.t += dt) < 0.9);
+      this.flyers = this.flyers.filter((f) => (f.t += dt) < 1.1);
       for (const f of this.flyers) {
-        const k = f.t / 0.9;
-        const x = f.x0 + (f.x1 - f.x0) * k, y = f.y0 + (f.y1 - f.y0) * k - Math.sin(k * Math.PI) * 40;
+        const k = f.t / 1.1;
+        const x = f.x0 + (f.x1 - f.x0) * k, y = f.y0 + (f.y1 - f.y0) * k - Math.sin(k * Math.PI) * 50;
         ctx.fillStyle = COL.parchment; ctx.fillRect(x - 6, y - 5, 12, 10);
         ctx.fillStyle = COL.seal; ctx.fillRect(x - 2, y - 1, 4, 4);
       }
     }
 
     drawFloaters(dt) {
-      this.floaters = this.floaters.filter((f) => (f.t += dt) < 1.6);
+      this.floaters = this.floaters.filter((f) => (f.t += dt) < 1.8);
       for (const f of this.floaters) {
-        this.ctx.globalAlpha = 1 - f.t / 1.6;
-        this.label(f.text, f.x, f.y - f.t * 24, f.color, 'center', 20);
+        this.ctx.globalAlpha = Math.max(0, 1 - f.t / 1.8);
+        this.outlined(f.text, f.x, f.y - f.t * 20, f.color, 18);
       }
       this.ctx.globalAlpha = 1;
     }
