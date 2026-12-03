@@ -1,8 +1,8 @@
 # Grail Pending
 
-A medieval bureaucracy management sim. The King wants the Holy Grail; you run the Royal Office of Sacred Procurement. Put the right people together and they work wonders, but they also invent forms, hire assistants and found committees. Build the Grail before Royal Patience runs out.
+A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.2**: placeholder pixel art, two factions (Villagers and Knights), one Grail recipe.
+This is **prototype v0.3**: a thin, playable version of the whole story (about 15 minutes), placeholder pixel art.
 
 ## Play
 
@@ -18,27 +18,28 @@ Add `?seed=123` to the URL to replay a specific run.
 
 ## How it plays
 
-- **Start from nothing.** An empty meadow, one Mad Peasant, and the Grail as a vision in the sky that only he can see.
-- **Build by drag and drop.** Drag a building card onto the meadow (or click a card, then a spot). Idle people come and build it.
-- **People live their own lives.** They choose jobs, eat from the stores, sleep in their huts, forage, gamble and gossip. Drag a person onto a building to *nudge* them there; Mad Wat may ignore you.
-- **Generations.** Spare food draws newcomers. Couples sharing a Hut have children; children grow up, move out and have their own. The old pass on. A year is about a minute; the Grail takes several generations.
-- **Promotions and falls.** Peasants become Craftsmen and Master Artisans by crafting; a Training Yard turns them into Squires, then Knights and Aristocrats. Idle Knights gamble into Drunkards; overworked Villagers become Rebels.
-- **Then the bureaucracy.** Building the Town Hall gets the King involved. He sends the recipe and a deadline (Royal Patience), a decree arrives every year, and every building gets paperwork that slows work and adds Red Tape. Audit it, abolish the fluff, keep the load-bearing forms. Combos of people work faster but spawn more paperwork and clerks, who eat and take up beds but never work.
-- **The recipe is discovered as you go.** Building the Goldsmith, Gem Setter and Royal Chancery reveals the workshops for their sub-parts. Assemble the Grail at the Grail Altar before Royal Patience runs out.
+Every decision is a card. You draw 5 a turn and spend energy to play them; the scene above the cards shows what happens.
 
-Controls: drag and drop, click to inspect, Space to pause, 1x / 2x / 4x / 8x speed.
+- **Act I, The Exile.** A hut, a campfire and Odo the Mad. Forage, chop wood, rant at passers-by and dream. Gather 3 followers and 3 Vision. Followers do their own thing each season (farm, nap, gamble, wrestle geese).
+- **Act II, The Village.** Ten winters later. Build the Grail Workshop, plough fields, hire craftsmen and hammer at the Grail. Every two seasons you add a new card to the deck.
+- **The Acquisition.** When the Grail is half made, a herald arrives. The King seizes your two best cards and most of the credit. You respond with a card: sign, protest, or hide the original sketch.
+- **Act III, The Office.** Odo dies; the heir joins the Royal Grail Initiative as Junior Under-Clerk. Their office deck is the family deck translated (Forage becomes Lunch with a Rival, Rant becomes Object, Ask the Elder becomes Cite Precedent, and so on). Each of the 5 meetings brings change requests from the King's experts. Answer them with cards: Object, Nod Along, Refer to a Working Group, Cite Precedent. **Anything left unanswered passes in silence.**
+- **Scope Drift.** Each accepted change rewrites the Grail, live, on the Master Plan: wood, a handle, a lid, no jewels, the royal crest, bucket-sized, legs, and finally "more horse".
+- **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) or The Shed (refuse so much that the King cancels the project).
+
+Controls: click a card to play it (or drag it into the scene); cards that target an agenda item go onto that item. Keys: 1 to 9 play a card, E ends the turn, Esc cancels.
 
 ## Code
 
 | File | What it holds |
 | --- | --- |
-| `js/data.js` | People types, buildings (including the Grail recipe tree), processes, combos, decrees, barks |
-| `js/sim.js` | The simulation (`GP.Game`), no DOM, runs in Node |
+| `js/data.js` | Cards, change requests, rivals, endings, tuning |
+| `js/sim.js` | The rules (`GP.Saga`), no DOM, runs in Node. Also `GP.grailName` |
 | `js/sprites.js` | Placeholder pixel sprites drawn from text maps |
-| `js/render.js` | Canvas meadow, buildings, people, drag and drop |
-| `js/ui.js` | Side panel, modals, sounds |
-| `js/main.js` | Boot and main loop |
-| `tools/simtest.js` | Headless balance check: a greedy bot plays many runs (`node tools/simtest.js 40`) |
+| `js/render.js` | The animated scene (hut, village, office) and `GP.drawGrail`, which draws the Grail from its change list |
+| `js/ui.js` | HUD, hand, agenda, Grail panel, chronicle, modals, sounds |
+| `js/main.js` | Boot and animation loop |
+| `tools/simtest.js` | Headless balance check: a bot plays many sagas with several office strategies (`node tools/simtest.js 200`) |
 | `tools/bundle.js` | Builds a single-file `dist/grail-pending.html` for sharing |
 
-Design doc: see the project's Claude Doc "Holy Grail Bureaucracy: Game Design Doc".
+Design doc: see the project's Claude Doc "Holy Grail Bureaucracy: Game Design Doc" (section "Direction update: the Grail Saga").

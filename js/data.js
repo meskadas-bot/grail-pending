@@ -1,188 +1,146 @@
-// Grail Pending: static game data.
-// Everything here has been approved by the Committee for Static Data (pending).
+// Grail Pending v0.3: cards, change requests, rivals and endings.
 (function (root) {
   const GP = (root.GP = root.GP || {});
 
   GP.CONFIG = {
-    year: 60,               // seconds of game time per year at 1x
-    childUntil: 1.5,        // years
-    elderFrom: 6,
-    deathFrom: 7,           // after this, death becomes likely each year
-    walkSpeed: 80,          // px per second
-    hungerRate: 5,          // per second; eat at 70
-    energyRate: 3.5,        // per second; sleep under 20
-    startFood: 12,
-    patienceYears: 14,      // Royal Patience once the King is involved
-    auditsPerYear: 2,
-    reinstateCost: 10,      // gold
-    redTapeMax: 100,
-    unitsPerPart: 2,        // sub-parts needed per top part
+    handSize: 5,
+    energy: 3,
+    hours: 4, // office 'energy' per meeting
+    progressNeeded: 8, // Grail work units: bowl, stem, foot, jewels (2 each)
+    act1: { followers: 3, vision: 3 },
+    act2: { progressForKing: 4, maxTurns: 10 },
+    meetings: 5,
+    rewardEvery: 2, // pick a new card every N turns in acts 1-2
+    stolenBelow: 50, // credit below this means the King gets the glory
+    driftForgiven: 2, // up to this much drift, it is still recognisably the Grail
+    patience: 10,
   };
 
-  // Map grid (screen px). Ground starts under the sky.
-  GP.GRID = { x0: 32, y0: 108, cell: 64, cols: 14, rows: 8 };
-  GP.CAMPFIRE = { col: 6, row: 4 };
+  GP.PARTS = ['Bowl', 'Bowl', 'Stem', 'Stem', 'Foot', 'Foot', 'Jewels', 'Jewels'];
 
-  // People. tier 0 = fallen, clerks never work.
-  GP.TYPES = {
-    peasant:    { name: 'Peasant',        faction: 'villagers', tier: 1, power: 1.0, quality: 1, promoteTo: 'craftsman', xp: 4, fallTo: 'rebel' },
-    craftsman:  { name: 'Craftsman',      faction: 'villagers', tier: 2, power: 1.5, quality: 2, promoteTo: 'artisan', xp: 8, fallTo: 'rebel' },
-    artisan:    { name: 'Master Artisan', faction: 'villagers', tier: 3, power: 2.0, quality: 4 },
-    rebel:      { name: 'Rebel',          faction: 'villagers', tier: 0, power: 0.8, quality: 1, worksAs: ['peasant', 'craftsman'] },
-    squire:     { name: 'Squire',         faction: 'knights',   tier: 1, power: 1.0, quality: 1, promoteTo: 'knight', xp: 4, fallTo: 'drunkard' },
-    knight:     { name: 'Knight',         faction: 'knights',   tier: 2, power: 1.5, quality: 2, promoteTo: 'aristocrat', xp: 8, fallTo: 'drunkard' },
-    aristocrat: { name: 'Aristocrat',     faction: 'knights',   tier: 3, power: 1.2, quality: 3 },
-    drunkard:   { name: 'Drunkard',       faction: 'knights',   tier: 0, power: 0.7, quality: 1, worksAs: ['squire', 'knight'] },
-    clerk:      { name: 'Clerk',          faction: 'office',    tier: 1, power: 0,   quality: 0 },
+  GP.NAMES = ['Odo', 'Agnes', 'Wat', 'Maud', 'Hob', 'Edith', 'Piers', 'Joan', 'Tib', 'Alys', 'Gib', 'Rose', 'Hamo', 'Cecily', 'Jack', 'Isolde', 'Ralf', 'Mabel'];
+
+  const room = (g) => (g.followers.length < g.capacity() ? null : 'No room. Build a hut.');
+  const has = (k, n) => (g) => (g.res[k] >= n ? null : `Needs ${n} ${k}.`);
+  const all = (...fs) => (g, t) => { for (const f of fs) { const r = f(g, t); if (r) return r; } return null; };
+  const needCR = (g, t) => (t ? null : 'Drop this on an agenda item.');
+  const favour = (n) => (g) => (g.favour >= n ? null : `Needs ${n} favour.`);
+
+  // kind: village (acts 1-2) or office (act 3). tier: basic/common/rare/special.
+  GP.CARDS = {
+    // ---------- village ----------
+    forage: { kind: 'village', office: 'lunch', tier: 'basic', name: 'Forage', cost: 1, icon: '🍄', text: '+2 grain.', flavour: 'Berries, roots, and a mushroom you decide not to think about.',
+      play: (g) => g.gain('grain', 2, 'forest') },
+    chop: { kind: 'village', office: 'worklate', tier: 'basic', name: 'Chop Wood', cost: 1, icon: '🪓', text: '+2 timber.', flavour: 'The trees did not consent, but neither did the King.',
+      play: (g) => g.gain('timber', 2, 'forest') },
+    rant: { kind: 'village', office: 'object', tier: 'basic', name: 'Rant at Passers-by', cost: 1, icon: '📢', text: 'Chance to gain a follower (better with more Vision).', flavour: '"A CUP! IN THE SKY! MADE OF LIGHT!"',
+      req: room, chance: (g) => Math.min(0.9, 0.3 + 0.1 * g.vision),
+      play: (g) => { if (g.rng() < GP.CARDS.rant.chance(g)) g.addFollower('peasant', 'was strangely convinced.'); else g.float('They walk faster.', 'road'); } },
+    dream: { kind: 'village', office: 'footnote', tier: 'basic', name: 'Dream', cost: 1, icon: '💭', text: '+1 Vision.', flavour: 'You stare at the sky until it stares back.',
+      play: (g) => g.addVision(1) },
+    sermon: { kind: 'village', office: 'flatter', tier: 'common', name: 'Mud Sermon', cost: 2, icon: '🙏', text: 'Gain a follower. -1 grain.', flavour: 'Standing in mud adds credibility. Nobody knows why.',
+      req: all(room, has('grain', 1)), play: (g) => { g.gain('grain', -1); g.addFollower('peasant', 'stepped into the mud with you.'); } },
+    sketch: { kind: 'village', office: 'memo', tier: 'common', name: 'Sketch in the Mud', cost: 1, icon: '✏️', text: '+1 Vision. Draw 1.', flavour: 'It looks like a cup. Mostly.',
+      play: (g) => { g.addVision(1); g.drawCards(1); } },
+    windfall: { kind: 'village', office: 'lunch', tier: 'common', name: 'Windfall', cost: 0, icon: '🍎', text: '+3 grain. Exhaust.', flavour: 'An orchard with no fence and a very relaxed owner.', exhaust: true,
+      play: (g) => g.gain('grain', 3, 'forest') },
+    buildHut: { kind: 'village', office: 'group', tier: 'common', name: 'Raise a Hut', cost: 1, icon: '🛖', text: '3 timber: a hut. +3 room for followers.', flavour: 'Four walls, three of them load-bearing.',
+      req: has('timber', 3), play: (g) => { g.gain('timber', -3); g.build('hut'); } },
+    buildField: { kind: 'village', office: 'clerk', tier: 'common', act: 2, name: 'Plough a Field', cost: 1, icon: '🌾', text: '2 timber: a field. +3 grain each season.', flavour: 'The soil is mostly rocks, and the rocks are mostly opinions.',
+      req: has('timber', 2), play: (g) => { g.gain('timber', -2); g.build('field'); } },
+    buildWorkshop: { kind: 'village', tier: 'special', act: 2, name: 'Build the Grail Workshop', cost: 2, icon: '⚒️', text: '4 timber, 2 coin. Unlocks Grail work. Adds 2 Hammer at It. Exhaust.', flavour: 'Every great idea needs a shed.', exhaust: true,
+      req: all(has('timber', 4), has('coin', 2)), play: (g) => { g.gain('timber', -4); g.gain('coin', -2); g.build('workshop'); g.addCard('hammer'); g.addCard('hammer'); } },
+    hammer: { kind: 'village', office: 'worklate', tier: 'basic', act: 2, name: 'Hammer at It', cost: 1, icon: '🔨', text: '1 timber: +1 Grail work.', flavour: 'Clang. Clang. Clang. Close enough.',
+      req: all((g) => (g.buildings.workshop ? null : 'Needs the Grail Workshop.'), has('timber', 1)), play: (g) => { g.gain('timber', -1); g.addProgress(1); } },
+    masterwork: { kind: 'village', office: 'takecredit', tier: 'rare', act: 2, name: 'Masterwork', cost: 2, icon: '✨', text: '3 coin: +2 Grail work.', flavour: 'Your hands remember a cup they have never touched.', valuable: true,
+      req: all((g) => (g.buildings.workshop ? null : 'Needs the Grail Workshop.'), has('coin', 3)), play: (g) => { g.gain('coin', -3); g.addProgress(2); } },
+    market: { kind: 'village', office: 'lunch', tier: 'common', act: 2, name: 'Market Day', cost: 1, icon: '🪙', text: '+1 coin per 2 followers (at least 1).', flavour: 'Selling turnips to people who also grow turnips.',
+      play: (g) => g.gain('coin', Math.max(1, Math.floor(g.followers.length / 2)), 'village') },
+    firewood: { kind: 'village', office: 'nod', tier: 'common', act: 2, name: 'Sell Firewood', cost: 1, icon: '🔥', text: '2 timber: +3 coin.', flavour: 'Winter is coming. Prices too.',
+      req: has('timber', 2), play: (g) => { g.gain('timber', -2); g.gain('coin', 3, 'village'); } },
+    feast: { kind: 'village', office: 'flatter', tier: 'common', act: 2, name: 'Village Feast', cost: 1, icon: '🍗', text: '3 grain: gain a follower. Everyone works next season.', flavour: 'Free food: the oldest recruitment strategy.',
+      req: all(room, has('grain', 3)), play: (g) => { g.gain('grain', -3); g.addFollower('peasant', 'came for the food and stayed for the cup.'); g.zeal = true; } },
+    craftsman: { kind: 'village', office: 'clerk', tier: 'rare', act: 2, name: 'Hire a Craftsman', cost: 1, icon: '🧰', text: '3 coin: a craftsman joins. Craftsmen sometimes add Grail work by themselves.', flavour: 'Charges by the hour. Works by the mood.', valuable: true,
+      req: all(room, has('coin', 3)), play: (g) => { g.gain('coin', -3); g.addFollower('craftsman', 'brought their own hammer.'); } },
+    elder: { kind: 'village', office: 'precedent', tier: 'common', act: 2, name: 'Ask the Elder', cost: 0, icon: '👴', text: 'Draw 2.', flavour: '"In my day, cups were made of cup."',
+      play: (g) => g.drawCards(2) },
+    midnight: { kind: 'village', office: 'precedent', tier: 'rare', name: 'Midnight Vision', cost: 0, icon: '🌙', text: '+2 Vision. Exhaust.', flavour: 'This time the cup winked.', exhaust: true, valuable: true,
+      play: (g) => g.addVision(2) },
+
+    // ---------- the seizure (special choice cards) ----------
+    sign: { kind: 'choice', tier: 'special', name: 'Sign the Acquisition Form', cost: 0, icon: '🖋️', text: '+3 favour at the office. The King is pleased (+2 patience).', flavour: 'In triplicate. With a quill they charge you for.' },
+    protest: { kind: 'choice', tier: 'special', name: 'Protest Loudly', cost: 0, icon: '😤', text: '+15 credit. -2 favour. -2 patience.', flavour: 'It was your idea, and the town square will hear about it.' },
+    hide: { kind: 'choice', tier: 'special', name: 'Hide the Original Sketch', cost: 0, icon: '📜', text: 'Your heir inherits the Original Sketch card: undo one change request.', flavour: 'Rolled up inside a turnip. Nobody searches turnips.' },
+
+    // ---------- office ----------
+    object: { kind: 'office', tier: 'basic', name: 'Object', cost: 1, icon: '✋', target: true, text: 'Refuse a change request. -2 favour, -1 patience.', flavour: '"With the greatest respect..." (no respect)',
+      req: all(needCR, favour(2)), play: (g, cr) => { g.favour -= 2; g.patience -= 1; g.resolveCR(cr, 'refused'); } },
+    nod: { kind: 'office', tier: 'basic', name: 'Nod Along', cost: 0, icon: '🙂', target: true, text: 'Accept a change request. +2 favour.', flavour: 'You have learned to nod in a way that means nothing.',
+      req: needCR, play: (g, cr) => { g.favour += 2; g.resolveCR(cr, 'accepted'); } },
+    group: { kind: 'office', tier: 'basic', name: 'Refer to a Working Group', cost: 1, icon: '👥', target: true, text: 'Defer a change request to the next meeting. It comes back bigger. +1 favour.', flavour: 'Everyone loves a working group. It will report back.',
+      req: needCR, play: (g, cr) => { g.favour += 1; g.resolveCR(cr, 'deferred'); } },
+    worklate: { kind: 'office', tier: 'basic', name: 'Work Late', cost: 1, icon: '🕯️', text: '+1 Grail work.', flavour: 'The candle budget has been cut, so you work in the dark.',
+      play: (g) => g.addProgress(1) },
+    lunch: { kind: 'office', tier: 'basic', name: 'Lunch with a Rival', cost: 1, icon: '🍷', text: '+3 favour.', flavour: 'You pay. They remember. Mostly the first part.',
+      play: (g) => { g.favour += 3; g.float('+3 favour', 'table'); } },
+    precedent: { kind: 'office', tier: 'common', name: 'Cite Precedent', cost: 1, icon: '📚', target: true, text: 'Refuse a change request for free. Exhaust.', flavour: '"As per the Cup Statute of 1066..." (there is no such statute)', exhaust: true,
+      req: needCR, play: (g, cr) => g.resolveCR(cr, 'refused') },
+    takecredit: { kind: 'office', tier: 'common', name: 'Take Credit', cost: 2, icon: '🏅', text: '+12 credit. -1 favour.', flavour: 'Present the idea back to the King, slowly, in his own words.',
+      play: (g) => { g.credit = Math.min(100, g.credit + 12); g.favour -= 1; g.float('+12 credit', 'table'); } },
+    footnote: { kind: 'office', tier: 'common', name: 'Sign Your Name, Small', cost: 0, icon: '✍️', text: '+5 credit.', flavour: 'Bottom left corner of every page. Tiny. Relentless.',
+      play: (g) => { g.credit = Math.min(100, g.credit + 5); g.float('+5 credit', 'table'); } },
+    flatter: { kind: 'office', tier: 'common', name: 'Flatter the King', cost: 1, icon: '👑', text: '+2 patience.', flavour: '"Your Majesty\'s chin is especially regal today."',
+      play: (g) => { g.patience += 2; g.float('+2 patience', 'throne'); } },
+    memo: { kind: 'office', tier: 'common', name: 'Circulate a Memo', cost: 0, icon: '📨', text: 'Draw 2.', flavour: 'Nobody reads memos. That is their power.',
+      play: (g) => g.drawCards(2) },
+    clerk: { kind: 'office', tier: 'rare', name: 'Delegate to a Clerk', cost: 1, icon: '🧾', text: '3 favour: hire a clerk. +1 Grail work every meeting.', flavour: 'Delegation: doing nothing, but on purpose.',
+      req: favour(3), play: (g) => { g.favour -= 3; g.clerks++; g.float('A clerk is hired', 'table'); } },
+    minutes: { kind: 'office', tier: 'rare', name: 'Doctor the Minutes', cost: 1, icon: '🖊️', target: true, text: '3 favour: refuse a change request and +5 credit. Exhaust.', flavour: 'The minutes now record that everyone agreed with you, enthusiastically.', exhaust: true,
+      req: all(needCR, favour(3)), play: (g, cr) => { g.favour -= 3; g.credit = Math.min(100, g.credit + 5); g.resolveCR(cr, 'refused'); } },
+    original: { kind: 'office', tier: 'special', name: 'Unroll the Original Sketch', cost: 1, icon: '📜', text: 'Undo the most recent change to the Grail. Exhaust.', flavour: 'It still smells of turnip.', exhaust: true,
+      req: (g) => (g.muts.length ? null : 'Nothing to undo yet.'), play: (g) => g.undoMutation() },
   };
 
-  GP.TYPE_BLURB = {
-    peasant: 'Does the actual work. Becomes a Craftsman with experience. Burns out into a Rebel if never rested.',
-    craftsman: 'Skilled hands, strong opinions about chisels.',
-    artisan: 'Best quality in the realm.',
-    rebel: 'Overworked once too often. Strikes for a while, then works grudgingly.',
-    squire: 'Trained at the Training Yard. Gambles when bored.',
-    knight: 'Fights dragons, fills in Dragon Incident Reports.',
-    aristocrat: 'Makes everyone at the same building work 25% harder just by watching.',
-    drunkard: 'Lost at dice. Wobbly, and 10% likely to make a masterpiece by accident.',
-    clerk: 'Spawned by the bureaucracy. Eats, sleeps, carries scrolls between buildings. Does not work. Adds Red Tape.',
+  GP.STARTER = {
+    village: ['forage', 'forage', 'forage', 'chop', 'chop', 'rant', 'rant', 'dream'],
+    // The heir's office deck is the family deck translated (see each card's office:), plus these.
+    office: ['nod', 'nod', 'group', 'object'],
   };
 
-  GP.NAMES = {
-    first: ['Wat', 'Hodge', 'Mags', 'Ethel', 'Piers', 'Tom', 'Gertie', 'Bart', 'Agnes', 'Cuthbert', 'Mildred', 'Osric', 'Edith', 'Godric', 'Maud', 'Alfric', 'Joan', 'Wulf', 'Isolde', 'Ralph', 'Beatrix', 'Hugh', 'Cecily', 'Odo', 'Rohesia', 'Simkin', 'Emma', 'Aldous', 'Juliana', 'Fulk'],
-    knightly: ['Sir Cumference', 'Sir Loin', 'Sir Render', 'Sir Vey', 'Sir Plus', 'Sir Cuit', 'Sir Charge', 'Sir Tificate', 'Dame Lotta', 'Sir Reptitious', 'Dame Age', 'Sir Kus'],
-    clerk: ['Clerk Pettifog', 'Clerk Inkwell', 'Clerk Quill', 'Clerk Ledger', 'Clerk Rubberstamp', 'Clerk Formsby', 'Clerk Triplicate', 'Clerk Memo'],
+  GP.REWARD_POOL = {
+    1: ['sermon', 'sketch', 'windfall', 'buildHut', 'midnight', 'forage', 'chop', 'rant'],
+    2: ['buildHut', 'buildField', 'masterwork', 'market', 'firewood', 'feast', 'craftsman', 'elder', 'sermon', 'midnight', 'hammer'],
+    3: ['precedent', 'takecredit', 'footnote', 'flatter', 'memo', 'clerk', 'minutes', 'object', 'lunch'],
   };
 
-  // Buildings. kind: res (makes a resource), house, train (promotes), hall, grail (recipe tree)
-  // unlock(g) returns null when buildable, or the reason it is locked.
-  GP.BUILDINGS = {
-    woodcutter: { name: "Woodcutter's Hut", kind: 'res', res: 'wood', rate: 0.35, cap: 2, cost: {}, work: 12, makers: 'any',
-      blurb: 'Workers chop wood. Wood builds almost everything.' },
-    field:      { name: 'Field', kind: 'res', res: 'food', rate: 0.55, cap: 3, cost: { wood: 5 }, work: 12, makers: 'any',
-      blurb: 'Workers grow food. Spare food attracts newcomers and lets families grow.' },
-    hut:        { name: 'Hut', kind: 'house', cap: 0, beds: 4, cost: { wood: 10 }, work: 18,
-      blurb: 'Homes 4 people. Couples living together have children when food is plentiful.' },
-    quarry:     { name: 'Quarry', kind: 'res', res: 'stone', rate: 0.25, cap: 2, cost: { wood: 15 }, work: 20, makers: 'any',
-      unlock: (g) => (g.population() >= 4 ? null : 'needs 4 people'), blurb: 'Workers cut stone for sturdier buildings.' },
-    workshop:   { name: 'Workshop', kind: 'res', res: 'gold', rate: 0.15, cap: 2, cost: { wood: 20, stone: 10 }, work: 25, makers: 'villagers', input: { wood: 0.15 },
-      unlock: (g) => (g.has('quarry') ? (g.population() >= 5 ? null : 'needs 5 people') : 'needs a Quarry'), blurb: 'Villagers craft goods from wood and sell them for gold. Experience here turns Peasants into Craftsmen.' },
-    mine:       { name: 'Gold Mine', kind: 'res', res: 'gold', rate: 0.2, cap: 2, cost: { wood: 20, stone: 15 }, work: 25, makers: 'any',
-      unlock: (g) => (g.has('quarry') ? null : 'needs a Quarry'), blurb: 'Workers dig gold. The Grail is, after all, golden.' },
-    yard:       { name: 'Training Yard', kind: 'train', cap: 3, cost: { wood: 20, stone: 15 }, work: 25, makers: 'any',
-      unlock: (g) => (g.population() >= 6 ? null : 'needs 6 people'), blurb: 'Peasants who train here become Squires; Squires become Knights. Knights are needed for gems, dragons and approvals.' },
-    townhall:   { name: 'Town Hall', kind: 'hall', cap: 0, cost: { wood: 35, stone: 30, gold: 10 }, work: 45,
-      unlock: (g) => (g.population() >= 8 ? (g.has('workshop') && g.has('yard') ? null : 'needs a Workshop and a Training Yard') : 'needs 8 people'),
-      blurb: 'Makes the dream official. The King charters the Office, reveals the Grail recipe, and starts counting. Paperwork begins.' },
-
-    // The Grail tree. Revealed after the Town Hall, one layer at a time.
-    smelter:  { name: 'Smeltery', kind: 'grail', makes: 'refinedGold', parent: 'goldsmith', cost: { wood: 15, stone: 15 }, work: 25, cap: 3,
-      makers: ['peasant', 'craftsman', 'artisan'], unitWork: 25, inputs: { gold: 4 }, blurb: 'Refines gold for the Golden Bowl.' },
-    engraver: { name: 'Engraver', kind: 'grail', makes: 'rim', parent: 'goldsmith', cost: { wood: 15, stone: 15 }, work: 25, cap: 3,
-      makers: ['craftsman', 'artisan'], unitWork: 30, inputs: { gold: 2, stone: 2 }, blurb: 'Engraves the rim. Craftsmen only.' },
-    questboard: { name: 'Gem Quest Board', kind: 'grail', makes: 'gems', parent: 'setter', cost: { wood: 20, stone: 10 }, work: 25, cap: 3,
-      makers: ['squire', 'knight'], unitWork: 30, inputs: { food: 4 }, blurb: 'Knights and Squires ride off to find rare gems. Provisions required.' },
-    forge:    { name: 'Forge', kind: 'grail', makes: 'shaft', parent: 'setter', cost: { wood: 15, stone: 20 }, work: 25, cap: 3,
-      makers: ['craftsman', 'artisan', 'knight'], unitWork: 30, inputs: { wood: 3, stone: 2 }, blurb: 'Tempers the stem shaft.' },
-    dragonoffice: { name: 'Dragon Office', kind: 'grail', makes: 'cert', parent: 'chancery', cost: { wood: 20, stone: 10 }, work: 25, cap: 3,
-      makers: ['squire', 'knight', 'aristocrat'], unitWork: 25, inputs: { wood: 2 }, blurb: 'Certifies the Grail is dragon-free. Requires knights to have looked.' },
-    weaver:   { name: 'Weaver', kind: 'grail', makes: 'cushion', parent: 'chancery', cost: { wood: 15, stone: 5 }, work: 20, cap: 3,
-      makers: ['peasant', 'squire'], unitWork: 25, inputs: { food: 3 }, blurb: 'Weaves a velvet cushion to present the Grail on.' },
-    handlery: { name: 'Handle Works', kind: 'grail', makes: 'handles', parent: 'goldsmith', cost: { wood: 15, stone: 10 }, work: 20, cap: 3, decreeOnly: true,
-      makers: ['peasant', 'craftsman', 'artisan'], unitWork: 20, inputs: { gold: 2 }, blurb: 'Handles. By royal decree.' },
-    goldsmith: { name: 'Goldsmith', kind: 'grail', makes: 'bowl', parent: 'altar', cost: { wood: 25, stone: 25, gold: 10 }, work: 35, cap: 3,
-      makers: ['craftsman', 'artisan'], unitWork: 45, needs: { refinedGold: 'u', rim: 'u' }, blurb: 'Makes the Golden Bowl from Refined Gold and an Engraved Rim.' },
-    setter:   { name: 'Gem Setter', kind: 'grail', makes: 'stem', parent: 'altar', cost: { wood: 25, stone: 25, gold: 10 }, work: 35, cap: 3,
-      makers: ['knight', 'craftsman', 'artisan'], unitWork: 45, needs: { gems: 'u', shaft: 'u' }, blurb: 'Sets Rare Gems into the Tempered Shaft: the Jewelled Stem.' },
-    chancery: { name: 'Royal Chancery', kind: 'grail', makes: 'approval', parent: 'altar', cost: { wood: 25, stone: 25, gold: 10 }, work: 35, cap: 3,
-      makers: ['knight', 'aristocrat'], unitWork: 45, needs: { cert: 'u', cushion: 'u' }, blurb: 'Issues Royal Approval, given a Dragon-free Certificate and a Velvet Cushion.' },
-    altar:    { name: 'Grail Altar', kind: 'grail', makes: 'grail', parent: null, cost: { wood: 30, stone: 40, gold: 20 }, work: 50, cap: 3,
-      makers: ['knight', 'craftsman', 'artisan', 'aristocrat'], unitWork: 80, needs: { bowl: 1, stem: 1, approval: 1 }, blurb: 'Where the Holy Grail is finally assembled.' },
-  };
-  GP.BUILD_ORDER = ['woodcutter', 'field', 'hut', 'quarry', 'mine', 'workshop', 'yard', 'townhall',
-    'goldsmith', 'smelter', 'engraver', 'handlery', 'setter', 'questboard', 'forge', 'chancery', 'dragonoffice', 'weaver', 'altar'];
-
-  GP.ITEMS = {
-    refinedGold: 'Refined Gold', rim: 'Engraved Rim', gems: 'Rare Gems', shaft: 'Tempered Shaft', cert: 'Dragon-free Certificate',
-    cushion: 'Velvet Cushion', handles: 'Ornamental Handles', bowl: 'Golden Bowl', stem: 'Jewelled Stem', approval: 'Royal Approval', grail: 'The Holy Grail',
-  };
-  // Which building makes each item.
-  GP.MAKER_OF = {};
-  for (const [k, b] of Object.entries(GP.BUILDINGS)) if (b.makes) GP.MAKER_OF[b.makes] = k;
-
-  // Processes: once the Town Hall exists, every building gets one.
-  GP.PROCESSES = {
-    fellingPermit: { name: 'Timber Felling Permit',            work: 0.15, rt: 2, desc: 'Each tree must consent in writing.' },
-    harvestForm:   { name: 'Harvest Declaration (in triplicate)', work: 0.15, rt: 2, desc: 'Declares the harvest before, during and after the harvest.' },
-    occupancy:     { name: 'Certificate of Occupancy',          work: 0,    rt: 2, desc: 'Confirms the hut is occupied. By the people occupying it.' },
-    rockRegistry:  { name: 'Rock Registry',                     work: 0.15, rt: 2, desc: 'Every rock is numbered. Rock 4,112 is missing.' },
-    assay:         { name: 'Assay Ledger',                      work: 0.2,  rt: 3, desc: 'Gold is weighed, recorded, then weighed again for luck.' },
-    guildCharter:  { name: 'Guild Charter Renewal',             work: 0.15, rt: 2, desc: 'Renewed every Tuesday, for reasons.' },
-    jousting:      { name: 'Jousting Risk Assessment',          work: 0.2,  rt: 3, desc: 'Risk: being hit by a lance. Mitigation: duck.' },
-    committee:     { name: 'Committee for Committee Reduction', work: 0.1,  rt: 4, desc: 'Has met 40 times. Has reduced 0 committees. Has founded 2.' },
-    requisition:   { name: 'Requisition Slip',                  work: 0.15, rt: 2, desc: 'Each slip needs two other slips to approve it.' },
-    dragonReport:  { name: 'Dragon Incident Report',            work: 0.2,  rt: 3, desc: 'Filed even when no dragon was involved. Especially then.' },
-    dragonAbsence: { name: 'Proof of Dragon Absence',           work: 0.25, rt: 3, desc: 'Proving a negative, one notarised shrug at a time.' },
-    threadCount:   { name: 'Thread Count Audit',                work: 0.15, rt: 2, desc: 'Every thread counted. Then the counters counted.' },
-    notarisation:  { name: 'Goblet Notarisation',               work: 0.2,  rt: 3, desc: 'A notary confirms the bowl is, legally, a bowl.' },
-    provenance:    { name: 'Gem Provenance Affidavit',          work: 0.2,  rt: 3, desc: 'Where did this gem come from? "A cave" is no longer acceptable.' },
-    waxSeal:       { name: 'Triple Wax Seal',                   work: 0.1,  rt: 2, desc: 'One seal for the King, one for the Queen, one for the seal.' },
-    finalFinal:    { name: 'Final_Final_Approval_v2',           work: 0.1,  rt: 2, desc: 'Supersedes Final_Approval and Final_Final_Approval_v1 (lost).' },
-    // Spawned by combos
-    stable:        { name: 'Stable Upkeep',                     work: 0.05, rt: 2, desc: 'Horses must be fed. Hay must be requisitioned. Requisitions must be fed.' },
-    form27b:       { name: 'Form 27B-Grail (Quality Attestation)', work: 0.2, rt: 3, quality: 0.5, desc: 'Attests that quality was attested. Does nudge quality up.' },
-    grievance:     { name: 'Grievance Ledger',                  work: 0.1,  rt: 2, viceMult: 0.5, desc: 'Villagers write complaints instead of burning out. Overwork builds half as fast here.' },
-    notaryDesk:    { name: 'Notary Desk',                       work: 0.25, rt: 4, desc: 'Every certified part passes through. Certified parts please the King more.' },
-    efficiencyBoard: { name: 'Efficiency Review Board',         work: 0.15, rt: 5, desc: 'Formed by decree to review efficiency. Reviewing takes time.' },
-  };
-  // The process each building gets when the bureaucracy arrives.
-  GP.BUILDING_PROCESS = {
-    woodcutter: 'fellingPermit', field: 'harvestForm', hut: 'occupancy', quarry: 'rockRegistry', mine: 'assay', workshop: 'guildCharter',
-    yard: 'jousting', townhall: 'committee', smelter: 'requisition', engraver: 'requisition', questboard: 'dragonReport', forge: 'requisition',
-    dragonoffice: 'dragonAbsence', weaver: 'threadCount', handlery: 'requisition', goldsmith: 'notarisation', setter: 'provenance', chancery: 'waxSeal', altar: 'finalFinal',
-  };
-  // Processes a decree can make secretly required (building kind -> process).
-  GP.REQUIRABLE = [
-    ['field', 'harvestForm'], ['mine', 'assay'], ['questboard', 'dragonReport'], ['dragonoffice', 'dragonAbsence'],
-    ['weaver', 'threadCount'], ['goldsmith', 'notarisation'], ['setter', 'provenance'], ['chancery', 'waxSeal'], ['woodcutter', 'fellingPermit'],
-  ];
-
-  // Combos, checked against the people working at one building.
-  GP.COMBOS = [
-    { key: 'escort', name: 'Knightly Escort', desc: 'Knight + Squire + any Villager at one building', speed: 2.0, spawnProcess: 'stable', processEvery: 2, spawnClerk: 4,
-      test: (ts) => ts.includes('knight') && ts.includes('squire') && ts.some((t) => GP.TYPES[t].faction === 'villagers') },
-    { key: 'guild', name: 'Masterful Collaboration', desc: '2 Craftsmen or Master Artisans at one building', speed: 1.5, quality: 1, spawnProcess: 'form27b', processEvery: 2,
-      test: (ts) => ts.filter((t) => t === 'craftsman' || t === 'artisan').length >= 2 },
-    { key: 'hands', name: 'Many Hands', desc: '3 Peasants at one building', speed: 2.0, spawnProcess: 'grievance', processEvery: 3, spawnClerk: 6,
-      test: (ts) => ts.filter((t) => t === 'peasant').length >= 3 },
-    { key: 'chivalry', name: 'Chivalric Paperwork', desc: 'Aristocrat + Knight at one building', speed: 1.3, certify: true, spawnProcess: 'notaryDesk', processEvery: 1,
-      test: (ts) => ts.includes('aristocrat') && ts.includes('knight') },
-  ];
-
-  // Decrees, one per year once the King is involved.
-  GP.DECREES = {
-    tithe:     { title: 'The Royal Tithe', text: 'The King takes a quarter of your gold "for safekeeping". It is being kept very safely, elsewhere.' },
-    joust:     { title: 'Mandatory Royal Joust', text: 'All Knights, Squires and Drunkards drop their tools for a joust. Betting is encouraged (+25 vice).' },
-    efficiency:{ title: 'Efficiency Drive', text: 'The King has noticed inefficiency. An Efficiency Review Board has been formed to notice it further.' },
-    handles:   { title: 'The Grail Must Have Handles', text: 'The King saw a jug at a banquet. The Golden Bowl now also needs Ornamental Handles, made at a new Handle Works.' },
-    mead:      { title: 'The Brotherhood of the Lance', text: 'Knights have unionised. They now eat twice as much ("a Brotherhood marches on its stomach").' },
-    census:    { title: 'Royal Census', text: 'Every villager must be counted, twice. Two Census Clerks move in. They will leave when the census is done. The census is never done.' },
-    falcon:    { title: 'The King Has a New Falcon', text: 'His Majesty is distracted for a while. Royal Patience +2 years.' },
+  GP.RIVALS = {
+    pettifog: { name: 'Lord Pettifog', role: 'Risk & Compliance', sprite: 'aristocrat' },
+    quill: { name: 'Sister Quill', role: 'Health & Safety', sprite: 'clerk' },
+    render: { name: 'Treasurer Render', role: 'Cost Control', sprite: 'craftsman' },
+    flanders: { name: 'A Consultant from Flanders', role: 'Strategy', sprite: 'squire' },
+    chamberlain: { name: 'The Chamberlain', role: 'Brand & Heraldry', sprite: 'knight' },
   };
 
-  GP.BARKS = {
-    nudge: ['Right away!', 'Is there a form for this?', 'On it.', 'If you insist.', 'I was told there would be mead.'],
-    ignore: ['The Grail told me to go elsewhere.', 'No. The clouds said no.', 'Later. I am communing.'],
-    mad: ['A golden cup! In the SKY!', 'It speaks to me. It says "build".', 'My grandchildren will drink from it!', 'Does nobody else SEE it?', 'Grail. Grail. Grail.'],
-    promote: { craftsman: 'My own chisel! Finally!', artisan: 'Every piece a masterpiece.', squire: 'I have a sword now. Mostly for buttering.', knight: 'I shall now be called Sir. By everyone. Always.', aristocrat: 'Fetch me a title. And someone to say it.' },
-    fall: { drunkard: "I'd like to thank the dice.", rebel: 'Down with... whoever is up!' },
-    gamble: ['Double or nothing!', 'Dice, anyone?', 'I feel lucky.', 'Just one more round.'],
-    tired: ['My back...', 'Is it a holy day yet?', 'I dream of rest.'],
-    arrive: ['Is this where the soup is?', 'I heard there was a dream here.', 'Nice meadow. Any forms to fill?'],
-    child: ['Wheee!', 'Tag, you are a serf!', 'When I grow up I want to be a form.'],
-    clerk: ['Sign here. And here.', 'This is irregular.', 'I will need that in writing.', 'Have you tried Form 9?'],
-    starving: ['So... hungry...', 'Is grass food?'],
-    rejected: 'Rejected! Missing the proper paperwork.',
-    masterpiece: 'Oops. Masterpiece.',
+  // Change requests. mut: what it does to the Grail. sev: how far it drifts.
+  GP.CHANGES = {
+    wood: { by: 'pettifog', title: 'Risk Assessment No. 7', text: 'Gold attracts thieves. Oak attracts nobody. Make it wooden.', sev: 1, min: 1 },
+    handle: { by: 'quill', title: 'Health & Safety Notice', text: 'Hot mead burns fingers. Add a handle.', sev: 1, min: 1 },
+    nojewels: { by: 'render', title: 'Cost Review', text: 'The jewels are 80% of the budget and 0% of the drinking. Remove them.', sev: 1, min: 1 },
+    crest: { by: 'chamberlain', title: 'Brand Guidelines', text: 'All royal property carries the royal crest. It is royal property now. (-10 credit if accepted)', sev: 1, min: 1, credit: -10 },
+    lid: { by: 'pettifog', title: 'Spillage Incident Report', text: 'Someone might spill it. Add a lid. Possibly a lock.', sev: 1, min: 2 },
+    spout: { by: 'quill', title: 'Accessibility Review', text: 'Not every knight can tilt their head back. Add a spout.', sev: 1, min: 2 },
+    bucket: { by: 'render', title: 'Capacity Planning', text: 'A Grail that serves one knight does not scale. Make it hold a feast.', sev: 2, min: 2 },
+    legs: { by: 'flanders', title: 'Mobility Study', text: 'The Grail should go to the people. Literally. Give it legs.', sev: 2, min: 3 },
+    horse: { by: 'flanders', title: 'Stakeholder Feedback', text: 'We polled the peasants. They want a horse. Can it be more horse?', sev: 3, min: 4, needs: 'legs' },
+  };
+
+  // How many items each meeting puts on the agenda.
+  GP.AGENDA_SIZE = [1, 1, 2, 2, 2];
+
+  GP.ENDINGS = {
+    true: { title: 'The True Grail', text: 'It is exactly what you dreamed: gold, jewels, light. And the chronicles get your name right, which is the real miracle.' },
+    stolen: { title: 'The Stolen Grail', text: 'It is perfect. The King raises it at the unveiling and thanks "himself, mostly". You appear in a footnote, misspelled.' },
+    committee: { title: 'The Committee Grail', text: '' },
+    shed: { title: 'The Shed', text: 'His Majesty ran out of patience and cancelled the Grail Initiative. So your family finished it in the shed, quietly, with no meetings at all. It is small, honest and wonky, and nobody will ever believe you.' },
   };
 })(typeof window !== 'undefined' ? window : globalThis);

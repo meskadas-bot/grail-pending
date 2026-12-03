@@ -12,21 +12,25 @@
 <body>
 <header class="title">
   <h1>Grail Pending</h1>
-  <span class="tag">A dream, several generations, and a great deal of paperwork · prototype v0.2</span>
+  <span class="tag">A dream, a village, a hostile acquisition, and five meetings · prototype v0.3</span>
 </header>
 <main class="layout">
   <section class="stage">
     <div id="hud"></div>
     <div id="goal"></div>
-    <div class="canvas-wrap"><canvas id="map" width="960" height="640" aria-label="The village meadow. Drag buildings here; drag people onto buildings to nudge them."></canvas></div>
+    <div class="canvas-wrap"><canvas id="scene" width="960" height="400" aria-label="The scene: your exile hut, then your village, then the Royal Grail office."></canvas></div>
+    <div id="agenda" hidden></div>
   </section>
   <aside class="panel">
-    <div id="build" class="card"></div>
-    <div id="inspector" class="card"></div>
-    <div id="tree" class="card"></div>
+    <div class="card grail"><h3>The Grail</h3><canvas id="grailview" width="220" height="190"></canvas><div id="grailinfo"></div></div>
     <div id="log" class="card log"></div>
   </aside>
+  <section class="handbar">
+    <div class="handtop"><div id="deckinfo"></div><button id="endturn" class="primary">End the season</button></div>
+    <div id="hand"></div>
+  </section>
 </main>
+<div id="toast"></div>
 <div id="modal" hidden></div>
 <script src="js/data.js"></script>
 <script src="js/sim.js"></script>

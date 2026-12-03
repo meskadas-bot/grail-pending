@@ -1,4 +1,4 @@
-// Headless balance check: a simple bot plays many runs.
+// Headless balance check: a bot plays many sagas with different office strategies.
 // Usage: node tools/simtest.js [runs] [verbose-seed]
 const fs = require('fs');
 const path = require('path');
@@ -6,59 +6,88 @@ const vm = require('vm');
 for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), { filename: f });
 const GP = globalThis.GP;
 
-function freeCell(g) {
-  const cells = [];
-  for (let r = 0; r < GP.GRID.rows; r++) for (let c = 0; c < GP.GRID.cols; c++) if (g.cellFree(c, r)) cells.push([c, r, Math.hypot(c - GP.CAMPFIRE.col, r - GP.CAMPFIRE.row)]);
-  cells.sort((a, b) => a[2] - b[2]);
-  return cells[0];
-}
+const VILLAGE_PRIO = ['buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
+const REWARD_PRIO = { 1: ['midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
 
-function bot(g) {
-  const count = (k) => g.buildings.filter((b) => b.key === k).length;
-  const pop = g.population();
-  const try_ = (k) => { const c = freeCell(g); if (c && !g.canPlace(k, c[0], c[1])) { g.place(k, c[0], c[1]); return true; } return false; };
-  const building = g.buildings.some((b) => !b.built);
-  if (!count('woodcutter')) return try_('woodcutter');
-  if (!count('field')) return try_('field');
-  if (building && g.buildings.filter((b) => !b.built).length >= 2) return;
-  if (g.freeBeds() < 2 && count('hut') < 14) { if (try_('hut')) return; }
-  if (count('field') < Math.ceil(pop / 4) && try_('field')) return;
-  if (count('woodcutter') < Math.ceil(pop / 8) && try_('woodcutter')) return;
-  for (const k of ['quarry', 'mine', 'workshop', 'yard', 'townhall']) if (!count(k)) { if (try_(k)) return; if (!g.lockReason(k)) return; }
-  for (const k of GP.BUILD_ORDER) if (GP.BUILDINGS[k].kind === 'grail' && !g.lockReason(k)) { if (try_(k)) return; }
-  if (count('mine') < 2 && pop > 12 && try_('mine')) return;
-  if (count('quarry') < 2 && pop > 12 && try_('quarry')) return;
-  if (count('yard') < 2 && pop > 14 && try_('yard')) return;
-  // paperwork: audit, abolish fluff
-  for (const b of g.buildings) {
-    if (b.rejecting && b.abolished.includes(b.rejecting)) g.reinstate(b.id, b.rejecting);
-    for (const p of b.processes.slice()) {
-      if (!p.audited && g.audits > 0) g.audit(b.id, p.key);
-      if (p.audited && !p.loadBearing) g.abolish(b.id, p.key);
+function villageTurn(g) {
+  for (let guard = 0; guard < 20; guard++) {
+    // food first if starving soon
+    const eat = 1 + g.followers.length - 3 * g.buildings.field;
+    let order = VILLAGE_PRIO.slice();
+    if (g.res.grain < eat + 1) order = ['windfall', 'forage', 'feast', ...order];
+    if (g.act === 1 && g.vision >= 3) order = order.filter((k) => k !== 'dream' && k !== 'sketch');
+    if (g.act === 2 && !g.buildings.workshop && g.res.timber < 4) order = ['chop', ...order];
+    if (g.act === 2 && !g.buildings.workshop && g.res.coin < 2) order = ['market', 'firewood', ...order];
+    let played = false;
+    for (const k of order) {
+      const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id));
+      if (c) { g.play(c.id); played = true; break; }
     }
+    if (!played) break;
   }
 }
 
-function run(seed, verbose) {
-  const g = new GP.Game(seed);
-  let t = 0;
-  while (g.state === 'playing' && t < 60 * 60) {
-    if (Math.round(t * 10) % 30 === 0) bot(g);
-    g.tick(0.1);
-    t += 0.1;
-    if (verbose && Math.round(t * 10) % 600 === 0) console.log(`y${g.year} pop ${g.population()} gen ${g.generation()} food ${g.res.food.toFixed(0)} wood ${g.res.wood.toFixed(0)} stone ${g.res.stone.toFixed(0)} gold ${g.res.gold.toFixed(0)} rt ${g.redTape()} pat ${g.patience && g.patience.toFixed(1)} made ${JSON.stringify(g.made)} | ${g.goal().slice(0, 60)}`);
+// strategies: what to do with each change request
+const STRATS = {
+  refuseAll: (cr) => 'refuse',
+  acceptAll: (cr) => 'accept',
+  balanced: (cr) => (cr.sev >= 2 || cr.key === 'crest' ? 'refuse' : 'accept'),
+  ignore: (cr) => 'ignore',
+  smart: (cr, g) => (g.patience > GP.CONFIG.meetings - g.meeting + 2 && (g.drift() + cr.sev > 1 || cr.sev >= 2) ? 'refuse' : 'accept'),
+};
+
+function officeTurn(g, strat) {
+  const playKey = (keys, target) => {
+    for (const k of keys) { const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id, target && target.id)); if (c) { g.play(c.id, target && target.id); return true; } }
+    return false;
+  };
+  for (const cr of g.agenda.slice().sort((a, b) => b.sev - a.sev)) {
+    const want = STRATS[strat](cr, g);
+    if (want === 'refuse') { if (!playKey(['precedent', 'minutes', 'object', 'group'], cr)) playKey(['nod'], cr); }
+    else if (want === 'accept') playKey(['nod'], cr);
   }
-  if (verbose) console.log(g.state, g.result, g.stats);
-  return g;
+  if (g.drift() >= 1 && g.muts.length) playKey(['original']);
+  for (let guard = 0; guard < 10; guard++) {
+    const order = g.patience <= 2 ? ['flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
+    if (g.progress >= GP.CONFIG.progressNeeded) order.splice(order.indexOf('worklate'), 1);
+    if (!playKey(order)) break;
+  }
 }
 
-const N = +process.argv[2] || 20;
-if (process.argv[3]) { run(+process.argv[3], true); process.exit(); }
-let wins = 0, years = 0, gens = 0, lostP = 0, lostE = 0, charter = 0;
-for (let i = 0; i < N; i++) {
-  const g = run(1000 + i);
-  if (g.state === 'won') { wins++; years += g.year; gens += g.generation(); }
-  else if (g.result && g.result.why === 'patience') lostP++; else if (g.result) lostE++;
-  if (g.chartered) charter++;
+function run(seed, strat, verbose) {
+  const g = new GP.Saga(seed);
+  let steps = 0;
+  const actTurns = { 1: 0, 2: 0, 3: 0 };
+  while (g.state === 'playing' && steps++ < 400) {
+    if (g.pending) {
+      if (g.pending.type === 'reward') { const pr = REWARD_PRIO[g.act]; const i = g.pending.options.map((k) => pr.indexOf(k)).reduce((best, v, j, a) => (v >= 0 && (best < 0 || v < a[best]) ? j : best), -1); g.choose(i); }
+      else if (g.pending.type === 'seizure') g.choose(strat === 'refuseAll' ? 2 : strat === 'acceptAll' ? 0 : 1);
+      else g.choose(0);
+      continue;
+    }
+    actTurns[g.act]++;
+    if (g.act < 3) villageTurn(g); else officeTurn(g, strat);
+    if (verbose) console.log(`act ${g.act} t${g.actTurn} y${g.year} grain ${g.res.grain} timber ${g.res.timber} coin ${g.res.coin} fol ${g.followers.length} vis ${g.vision} prog ${g.progress} | credit ${g.credit} fav ${g.favour} pat ${g.patience} muts ${g.muts.map((m) => m.key + m.sev).join(',')}`);
+    g.endTurn();
+  }
+  if (verbose) console.log(g.result, g.seized, g.stats);
+  return { g, actTurns };
 }
-console.log(`bot: win ${wins}/${N} (avg year ${(years / Math.max(1, wins)).toFixed(1)}, gen ${(gens / Math.max(1, wins)).toFixed(1)}), lost patience ${lostP}, village died ${lostE}, chartered ${charter}`);
+
+const N = +process.argv[2] || 200;
+if (process.argv[3]) { run(+process.argv[3], process.argv[4] || 'balanced', true); process.exit(); }
+for (const strat of Object.keys(STRATS)) {
+  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0;
+  const names = {};
+  for (let i = 0; i < N; i++) {
+    const { g, actTurns } = run(1000 + i, strat);
+    if (g.state !== 'ended') { stuck++; continue; }
+    ends[g.result.kind] = (ends[g.result.kind] || 0) + 1;
+    for (const a of [1, 2, 3]) t[a] += actTurns[a];
+    prog += g.progress; cred += g.credit;
+    names[g.result.name] = (names[g.result.name] || 0) + 1;
+  }
+  const done = N - stuck;
+  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)}`);
+  console.log('   ', Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `${c}× ${n}`).join(' · '));
+}
