@@ -64,6 +64,8 @@
       this.fight = null;
       this.bonusHours = 0;
       this.queue = [];
+      this.committees = [];
+      this.tf = {};
       this.next = null;
       this.stats = { cardsPlayed: 0, accepted: 0, refused: 0, deferred: 0, silent: 0 };
       this.deck = []; // all owned cards
@@ -176,6 +178,73 @@
       }
       this.finish('broken');
     }
+    // ---------- committees ----------
+    yours() { return this.committees.filter((c) => c.side === 'you'); }
+    rivals() { return this.committees.filter((c) => c.side === 'rival'); }
+    has(key) { return this.committees.some((c) => c.side === 'you' && c.key === key); }
+    freeNo() { return this.act === 3 && this.has('sayno') && !this.tf.sayno; }
+    addCommittee(key) {
+      const d = GP.COMMITTEES[key];
+      if (d.side === 'you' && this.yours().length >= GP.SEATS) return null;
+      const c = { id: this.nextId++, key, side: d.side, hp: d.hp || 0, maxHp: d.hp || 0, t: 0 };
+      this.committees.push(c);
+      this.say(d.side === 'you' ? `You charter the ${d.name}. ${d.text}` : `A rival committee forms: the ${d.name}. ${d.text}`, d.side === 'you' ? 'good' : 'bad');
+      this.fx.push({ type: 'committee', key, side: d.side });
+      this.float(d.name, 'table', d.side === 'you' ? '#9be07a' : '#ff9b8a');
+      return c;
+    }
+    dissolve(c, how) {
+      this.committees = this.committees.filter((x) => x !== c);
+      this.stats.dissolved = (this.stats.dissolved || 0) + 1;
+      this.say(`The ${GP.COMMITTEES[c.key].name} is ${how || 'dissolved'}.`, 'good');
+      this.fx.push({ type: 'dissolve', key: c.key });
+      this.float('Dissolved!', 'table', '#9be07a');
+    }
+    hitCommittee(c, n) {
+      if (!c || n <= 0) return;
+      c.hp -= n;
+      this.float(`-${n} quorum`, 'table', '#ffd27a');
+      this.fx.push({ type: 'hit' });
+      if (c.hp <= 0) this.dissolve(c, 'lost its quorum and');
+    }
+    takeOver(c) {
+      const to = GP.COMMITTEES[c.key].takeover;
+      this.committees = this.committees.filter((x) => x !== c);
+      this.say(`You take over the ${GP.COMMITTEES[c.key].name}. New letterhead: the ${GP.COMMITTEES[to].name}.`, 'good');
+      this.addCommittee(to);
+    }
+    weakestRival() { return this.rivals().sort((a, b) => a.hp - b.hp)[0]; }
+    bossHit(n) {
+      if (!this.fight || n <= 0) return;
+      const shield = this.rivals().find((c) => GP.COMMITTEES[c.key].shield);
+      if (shield) { this.float('Shielded by a subcommittee!', 'boss', '#d0c0ff'); return this.hitCommittee(shield, n); }
+      this.fight.hp -= n;
+      this.float(`-${n} ${this.fight.key === 'elder' ? 'doubt' : 'resolve'}`, 'boss', '#ffd27a');
+      this.fx.push({ type: 'hit' });
+    }
+    hitTarget(n, t) {
+      if (t && t.side === 'rival') this.hitCommittee(t, n);
+      else if (this.fight) this.bossHit(n);
+      else this.hitCommittee(this.weakestRival(), n);
+      if (this.fight && this.fight.hp <= 0) this.winFight();
+    }
+    autoHit(n, src) { if (this.fight || this.rivals().length) { this.say(`${src}: ${n} ⚔.`, 'd'); this.hitTarget(n); } }
+    burn(card) {
+      this.hand = this.hand.filter((x) => x !== card);
+      this.deck = this.deck.filter((x) => x !== card);
+      this.exhausted.push(card);
+      this.say(`The Ethics Board burns ${GP.CARDS[card.key].name}.`, 'good');
+      this.float('Burned: ' + GP.CARDS[card.key].name, 'center', '#9be07a');
+    }
+    committeeTick(which) {
+      for (const c of this.committees.slice()) { const d = GP.COMMITTEES[c.key]; if (d[which] && this.committees.includes(c)) d[which](this, c); }
+    }
+    convene() { this.say('You convene all your committees.', 'story'); for (const c of this.yours()) { const d = GP.COMMITTEES[c.key]; if (d.end) d.end(this, c); } }
+    extraCR(src) { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${src} adds to the agenda: ${GP.CHANGES[k].title}.`, 'bad'); } }
+    spawnScheduled(t) { const k = (GP.RIVAL_SCHEDULE[this.act] || {})[t]; if (k && !this.committees.some((c) => c.key === k)) this.addCommittee(k); }
+    costOf(c) { const d = GP.CARDS[c.key]; if (d.cost == null) return null; return this.has('steering') && !this.tf.played ? 0 : d.cost; }
+    targetById(id) { if (id == null) return null; return this.agenda.find((x) => x.id === id) || this.committees.find((x) => x.id === id) || null; }
+
     drawCards(n) {
       for (let i = 0; i < n; i++) {
         if (!this.drawPile.length) {
@@ -200,8 +269,10 @@
       this.hand = [];
       this.energy = this.maxEnergy();
       this.guard = 0;
+      this.tf = {};
       if (this.act === 3 && !this.fight) this.openMeeting();
       this.drawCards(C().handSize);
+      this.committeeTick('start');
     }
 
     canPlay(cardId, targetId) {
@@ -210,8 +281,10 @@
       if (!c) return 'Not in hand.';
       const d = GP.CARDS[c.key];
       if (d.cost == null) return 'This card cannot be played. It just sits there.';
-      if (d.cost > this.energy) return this.act === 3 ? 'Not enough hours left in this meeting.' : 'Not enough energy this season.';
-      const target = targetId != null ? this.agenda.find((x) => x.id === targetId) : null;
+      if (this.costOf(c) > this.energy) return this.act === 3 ? 'Not enough hours left in this meeting.' : 'Not enough energy this season.';
+      const target = this.targetById(targetId);
+      if (target && target.side && !d.target && !d.rival && !d.hit) return 'That card does nothing to a committee.';
+      if (target && target.side === 'you') return 'That is your own committee.';
       if (d.req) return d.req(this, target);
       return null;
     }
@@ -224,15 +297,17 @@
       if (why) return why;
       const c = this.hand.find((x) => x.id === cardId);
       const d = GP.CARDS[c.key];
-      this.energy -= d.cost;
+      this.energy -= this.costOf(c);
+      this.tf.played = true;
       this.hand = this.hand.filter((x) => x !== c);
       if (d.exhaust) { this.exhausted.push(c); this.deck = this.deck.filter((x) => x !== c); } else this.discard.push(c);
       this.stats.cardsPlayed++;
       this.fx.push({ type: 'play', key: c.key });
-      const target = targetId != null ? this.agenda.find((x) => x.id === targetId) : null;
+      const target = this.targetById(targetId);
       d.play(this, target);
+      if (d.hit && target && target.side === 'rival' && this.committees.includes(target)) this.hitCommittee(target, d.hit);
+      else if (d.hit && this.fight) this.bossHit(d.hit);
       if (this.fight) {
-        if (d.hit) { this.fight.hp -= d.hit; this.float(`-${d.hit} ${this.fight.key === 'elder' ? 'doubt' : 'resolve'}`, 'boss', '#ffd27a'); this.fx.push({ type: 'hit' }); }
         if (d.guard) { this.guard += d.guard; this.float(`+${d.guard} composure`, 'center', '#9fd0ff'); }
         if (this.fight.hp <= 0) this.winFight();
       }
@@ -251,11 +326,13 @@
       this.fight = { key, hp: b.hp, maxHp: b.hp, i: 0 };
       this.say(`${b.name} arrives, ${b.sub}`, 'story');
       if (this.act === 3) { this.agenda = []; }
+      if (key === 'chancellor') { this.addCommittee('lastminute'); this.addCommittee('forms'); }
       this.next = 'turn';
     }
     winFight() {
       const key = this.fight.key;
       this.fight = null;
+      this.committees = this.committees.filter((c) => !GP.COMMITTEES[c.key].shield);
       this.guard = 0;
       this.discard.push(...this.hand);
       this.hand = [];
@@ -280,7 +357,11 @@
     }
     fightEndTurn() {
       const b = GP.BOSSES[this.fight.key];
-      const it = this.intent();
+      let it = this.intent();
+      if (this.fight.key === 'chancellor') {
+        if (it.type === 'cr' && !this.committees.some((c) => c.key === 'lastminute')) it = { type: 'attack', n: 5, text: 'Sulks, loudly' };
+        if (it.type === 'curse' && !this.committees.some((c) => c.key === 'forms')) it = { type: 'attack', n: 5, text: 'Waves an empty form' };
+      }
       // agenda items the Chancellor raised last turn pass in silence now
       if (this.act === 3) for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
       if (it.type === 'attack') { const dmg = Math.max(0, it.n - this.guard); this.hurt(dmg, `${b.name}: ${it.text}`); if (dmg < it.n) this.float(`blocked ${it.n - dmg}`, 'center', '#9fd0ff'); }
@@ -294,6 +375,7 @@
     endTurn() {
       if (this.state !== 'playing' || this.pending) return;
       this.curseTick();
+      this.committeeTick('end');
       if (this.act === 3) {
         if (this.fight) { this.fightEndTurn(); this.discard.push(...this.hand); this.hand = []; this.next = 'turn'; return this.advance(); }
         return this.closeMeeting();
@@ -305,6 +387,7 @@
       this.year = 1 + Math.floor(this.turn / 4) + (this.act >= 2 ? 10 : 0);
       this.next = 'turn';
       if (this.fight) return this.advance();
+      this.spawnScheduled(this.actTurn);
       if (this.act === 1 && this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) {
         this.bossIntro('elder');
         return this.advance();
@@ -408,6 +491,7 @@
       this.addFollower('peasant', 'was born in the village and has never known a sane leader.');
       this.say('The hut is now a village. Nobody remembers voting for this.', 'story');
       this.fx.push({ type: 'act', act: 2 });
+      this.spawnScheduled(0);
       this.next = 'turn';
     }
 
@@ -445,6 +529,12 @@
       for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { this.addCard(o, true); translated.push(o); } }
       for (const k of GP.STARTER.office) this.addCard(k, true);
       if (ch === 'hide') this.addCard('original', true);
+      // committees: the King absorbs the village's rivals; yours become office bodies
+      const kept = [];
+      for (const c of this.yours()) { const to = GP.COMMITTEES[c.key].office || c.key; if (!kept.includes(to)) kept.push(to); }
+      this.committees = [];
+      for (const k of kept) this.committees.push({ id: this.nextId++, key: k, side: 'you', hp: 0, maxHp: 0, t: 0 });
+      if (kept.length) this.say(`The family's committees carry on in the office: ${kept.map((k) => GP.COMMITTEES[k].name).join(', ')}.`, 'good');
       this.say(`${this.founder.name} died at ${this.founder.age}, still drawing cups in the air. ${heirName}, aged 19, is hired as Junior Under-Clerk of the Royal Grail Initiative.`, 'story');
       this.fx.push({ type: 'act', act: 3 });
       const counts = {};
@@ -460,11 +550,13 @@
       this.meeting++;
       this.agenda = [];
       for (const d of this.deferred) {
-        this.agenda.push({ id: this.nextId++, key: d.key, sev: d.sev + 1, by: GP.CHANGES[d.key].by, title: 'Working Group Report: ' + GP.CHANGES[d.key].title, back: true });
+        this.agenda.push({ id: this.nextId++, key: d.key, sev: d.sev + (this.has('wgwg') ? 0 : 1), by: GP.CHANGES[d.key].by, title: 'Working Group Report: ' + GP.CHANGES[d.key].title, back: true });
       }
       this.deferred = [];
       const n = GP.AGENDA_SIZE[this.meeting - 1] || 2;
       for (let i = 0; i < n; i++) { const k = this.pickChange(); if (k) this.agenda.push(this.makeCR(k)); }
+      this.spawnScheduled(this.meeting);
+      this.committeeTick('meeting');
       this.say(`Meeting ${this.meeting} of ${C().meetings}. Agenda: ${this.agenda.map((a) => a.title).join('; ') || 'biscuits'}.`, 'story');
     }
     pickChange() {

@@ -1,4 +1,4 @@
-// Grail Pending v0.4: cards, change requests, rivals and endings.
+// Grail Pending v0.5: cards, change requests, rivals and endings.
 (function (root) {
   const GP = (root.GP = root.GP || {});
 
@@ -26,7 +26,7 @@
   const room = (g) => (g.followers.length < g.capacity() ? null : 'No room. Build a hut.');
   const has = (k, n) => (g) => (g.res[k] >= n ? null : `Needs ${n} ${k}.`);
   const all = (...fs) => (g, t) => { for (const f of fs) { const r = f(g, t); if (r) return r; } return null; };
-  const needCR = (g, t) => (t ? null : 'Drop this on an agenda item.');
+  const needCR = (g, t) => (t && t.side == null ? null : 'Drop this on an agenda item.');
   const favour = (n) => (g) => (g.favour >= n ? null : `Needs ${n} favour.`);
 
   // kind: village (acts 1-2) or office (act 3). tier: basic/common/rare/special.
@@ -77,11 +77,11 @@
 
     // ---------- office ----------
     object: { kind: 'office', tier: 'basic', name: 'Object', cost: 1, icon: '✋', target: true, text: 'Refuse a change request. -2 favour, -1 patience.', flavour: '"With the greatest respect..." (no respect)',
-      req: all(needCR, favour(2)), play: (g, cr) => { g.favour -= 2; g.patience -= 1; g.resolveCR(cr, 'refused'); } },
+      req: (g, t) => needCR(g, t) || (g.freeNo() ? null : favour(2)(g)), play: (g, cr) => { if (g.freeNo()) { g.tf.sayno = true; g.float('Free refusal (Committee for Saying No)', 'table', '#9be07a'); } else { g.favour -= 2; g.patience -= 1; } g.resolveCR(cr, 'refused'); } },
     nod: { kind: 'office', tier: 'basic', name: 'Nod Along', cost: 0, icon: '🙂', target: true, text: 'Accept a change request. +2 favour.', flavour: 'You have learned to nod in a way that means nothing.',
       req: needCR, play: (g, cr) => { g.favour += 2; g.resolveCR(cr, 'accepted'); } },
     group: { kind: 'office', tier: 'basic', name: 'Refer to a Working Group', cost: 1, icon: '👥', target: true, text: 'Defer a change request to the next meeting. It comes back bigger. +1 favour.', flavour: 'Everyone loves a working group. It will report back.',
-      req: needCR, play: (g, cr) => { g.favour += 1; g.resolveCR(cr, 'deferred'); } },
+      req: needCR, play: (g, cr) => { g.favour += g.has('wgwg') ? 3 : 1; g.resolveCR(cr, 'deferred'); } },
     worklate: { kind: 'office', tier: 'basic', name: 'Work Late', cost: 1, icon: '🕯️', text: '+1 Grail work.', flavour: 'The candle budget has been cut, so you work in the dark.',
       play: (g) => g.addProgress(1) },
     lunch: { kind: 'office', tier: 'basic', name: 'Lunch with a Rival', cost: 1, icon: '🍷', text: '+3 favour.', flavour: 'You pay. They remember. Mostly the first part.',
@@ -210,13 +210,13 @@
         { type: 'attack', n: 7, text: 'Lectures about proper cups' },
         { type: 'drain', res: 'grain', n: 3, text: 'Confiscates your berries' },
       ] },
-    collector: { name: 'The Royal Tax Collector', sub: 'here to assess the Grail.', sprite: 'aristocrat', hp: 22, act: 2,
+    collector: { name: 'The Royal Tax Collector', sub: 'here to assess the Grail.', sprite: 'aristocrat', hp: 18, act: 2,
       intro: 'Before the King takes an interest, his Tax Collector takes an inventory. He would like to discuss your undeclared cup.',
       intents: [
         { type: 'drain', res: 'coin', n: 99, text: 'Collects all your coin' },
         { type: 'attack', n: 6, text: 'Itemises your sins' },
         { type: 'curse', key: 'debt', n: 1, text: 'Issues a fine (Debt)' },
-        { type: 'attack', n: 9, text: 'Audits your hut' },
+        { type: 'attack', n: 8, text: 'Audits your hut' },
         { type: 'curse', key: 'paperwork', n: 2, text: 'Hands you forms' },
       ] },
     chancellor: { name: 'The Lord Chancellor', sub: 'at the Grand Unveiling.', sprite: 'knight', hp: 26, act: 3,
@@ -292,10 +292,110 @@
         { label: 'Apply (4 favour)', text: 'Promoted: +1 hour every meeting.', req: (g) => (g.favour >= 4 ? null : 'Needs 4 favour.'), go: (g) => { g.favour -= 4; g.bonusHours++; g.say(`${g.heir.name} is promoted to Senior Under-Clerk. The chair is slightly taller.`, 'good'); } },
         { label: 'Nominate a rival', text: '+3 favour, +3 patience.', go: (g) => { g.favour += 3; g.patience += 3; } },
       ] },
+    { key: 'offsite', acts: [3], title: 'A Strategy Offsite Is Announced', text: 'Three days in a castle to "align on the vision". Attendance is voluntary, and the vision will be aligned with or without you.',
+      options: [
+        { label: 'Attend', text: '-4 resolve, +3 favour. You keep it small.', go: (g) => { g.hurt(4, 'the offsite'); g.favour += 3; } },
+        { label: 'Skip it', text: 'The Strategy Offsite forms as a rival committee.', go: (g) => g.addCommittee('offsite') },
+      ] },
+    { key: 'newcouncil', acts: [2], title: 'The Neighbours Want a Say', text: 'The next village over has heard about your Grail and would like to be consulted. Regularly.',
+      options: [
+        { label: 'Invite them in', text: 'Gain a free Charter: Village Council card.', go: (g) => g.addCard('ch_council') },
+        { label: 'Ignore them', text: 'They form the Gossip Circle about you.', go: (g) => g.addCommittee('gossips') },
+      ] },
     { key: 'whisper', acts: [3], title: 'Office Gossip', text: 'There is a rumour going around that the Grail was somebody else\'s idea. It is true. It was yours.',
       options: [
         { label: 'Spread it', text: '+8 credit. Add a Gossip.', go: (g) => { g.credit = Math.min(100, g.credit + 8); g.addCurse('gossip'); } },
         { label: 'Stay professional', text: '+4 resolve.', go: (g) => g.heal(4) },
       ] },
   ];
+
+  // ---------- v0.5: committees ----------
+  // Committees sit on the table and act every turn. Yours are engines; rivals drive drift and curses.
+  // Rival committees have hp (their quorum). Argue (⚔) them down, vote them out, defund them, or take them over.
+  const per = (n, f) => (g, c) => { c.t = (c.t || 0) + 1; if (c.t % n === 0) f(g, c); };
+  GP.COMMITTEES = {
+    // yours
+    dreamers: { side: 'you', name: 'Circle of Dreamers', icon: '🌙', office: 'ethics', text: 'Each turn: +1 Vision. In boss fights: +3 🛡.', flavour: 'They meet at night and agree about everything.',
+      end: (g) => { if (g.act < 3) g.addVision(1); }, start: (g) => { if (g.fight) g.guard += 3; } },
+    council: { side: 'you', name: 'Village Council', icon: '🏛️', office: 'tea', text: 'Each turn: +2 grain, +1 resolve.', flavour: 'Minutes are taken by the only person who can write.',
+      end: (g) => { g.res.grain += 2; g.heal(1); } },
+    mill: { side: 'you', name: 'Mill Guild', icon: '⚙️', office: 'pr', text: 'Each turn: +1 coin, and every field makes +1 more grain.', flavour: 'Grinding, mostly each other.',
+      end: (g) => { g.res.coin += 1; g.res.grain += g.buildings.field; } },
+    debate: { side: 'you', name: 'Debating Society', icon: '🗯️', office: 'debate', text: 'Each turn: 3 ⚔ to the boss, or to the weakest rival committee.', flavour: 'Undefeated, mainly because nobody else turns up.',
+      end: (g) => g.autoHit(3, 'Debating Society') },
+    steering: { side: 'you', name: 'Steering Committee', icon: '🧭', office: 'steering', text: 'The first card you play each turn costs 0.', flavour: 'It steers. Where is not in its remit.' },
+    ethics: { side: 'you', name: 'Ethics Board', icon: '⚖️', office: 'ethics', text: 'Start of turn: burn one curse in your hand.', flavour: 'Shocked, every week, by something new.',
+      start: (g) => { const c = g.hand.find((x) => GP.CARDS[x.key].kind === 'curse'); if (c) { g.burn(c); } } },
+    sayno: { side: 'you', name: 'Committee for Saying No', icon: '🙅', office: 'sayno', text: 'Your first Object each meeting costs no favour or patience.', flavour: 'Its mission statement is one word long.' },
+    wgwg: { side: 'you', name: 'Working Group on Working Groups', icon: '♾️', office: 'wgwg', text: 'Deferred items come back the same size. Deferring gives +2 more favour.', flavour: 'It has been reviewing itself since 1309.' },
+    cups: { side: 'you', name: 'Subcommittee on Cups', icon: '🏆', office: 'cups', text: 'Each turn: +1 Grail work (needs the Workshop before the office). Every 3rd turn: adds Paperwork.', flavour: 'Finally, specialists.',
+      end: (g, c) => { if (g.act === 3 || g.buildings.workshop) g.addProgress(1); per(3, (gg) => gg.addCurse('paperwork', 'The Subcommittee on Cups filed a report.'))(g, c); } },
+    pr: { side: 'you', name: 'Department of Credit', icon: '📯', office: 'pr', text: 'Each meeting: +4 credit. Before that: +1 coin each turn.', flavour: 'It exists to remind people whose idea it was.',
+      end: (g) => { if (g.act === 3) { g.credit = Math.min(100, g.credit + 4); g.float('+4 credit', 'table'); } else g.res.coin += 1; } },
+    tea: { side: 'you', name: 'Tea Rota', icon: '🫖', office: 'tea', text: 'Each turn: +1 favour (office) and +2 resolve.', flavour: 'The most powerful body in the kingdom.',
+      end: (g) => { if (g.act === 3) g.favour += 1; g.heal(2); } },
+
+    // rivals
+    tithe: { side: 'rival', hp: 12, name: 'Abbey Tithe Board', icon: '⛪', text: 'Each turn: -2 grain, -1 coin.', flavour: 'God wants ten percent. The Abbot wants the rest.', takeover: 'council',
+      end: (g) => { g.res.grain = Math.max(0, g.res.grain - 2); g.res.coin = Math.max(0, g.res.coin - 1); } },
+    gossips: { side: 'rival', hp: 10, name: 'The Gossip Circle', icon: '🗣️', text: 'Every 3rd turn: adds a Gossip to your deck.', flavour: 'They meet at the well. They know.', takeover: 'tea',
+      end: per(3, (g) => g.addCurse('gossip', 'The Gossip Circle has been talking.')) },
+    oldelders: { side: 'rival', hp: 14, name: 'Old Village Elders', icon: '👴', text: 'Every 3rd turn: adds Doubt to your deck.', flavour: 'They have seen many madmen. You are their favourite.', takeover: 'dreamers',
+      end: per(3, (g) => g.addCurse('doubt', 'The Old Elders sigh at you.')) },
+    riskboard: { side: 'rival', hp: 16, name: "Pettifog's Risk Board", icon: '⚠️', text: 'Each meeting: raises an extra change request.', flavour: 'Everything is a risk. Especially you.', takeover: 'sayno',
+      meeting: (g) => g.extraCR('Risk Board') },
+    audit: { side: 'rival', hp: 14, name: 'The Audit Office', icon: '🔍', text: 'Every 2nd turn: adds Paperwork to your deck.', flavour: 'It audits the audits.', takeover: 'ethics',
+      end: per(2, (g) => g.addCurse('paperwork', 'The Audit Office requests a form.')) },
+    brand: { side: 'rival', hp: 12, name: 'Brand Council', icon: '🛡️', text: 'Each turn: -4 credit.', flavour: 'It owns the colour red.', takeover: 'pr',
+      end: (g) => { g.credit = Math.max(0, g.credit - 4); g.float('-4 credit (Brand Council)', 'table', '#ff9b8a'); } },
+    offsite: { side: 'rival', hp: 18, name: 'Strategy Offsite', icon: '🧳', text: 'Each meeting: every change request on the agenda grows by 1 drift.', flavour: 'Held in a castle. Nobody has returned.', takeover: 'steering',
+      meeting: (g) => { for (const cr of g.agenda) cr.sev++; g.say('The Strategy Offsite makes every agenda item bigger.', 'bad'); } },
+    lastminute: { side: 'rival', hp: 10, name: 'Subcommittee on Last-Minute Changes', icon: '⏰', text: 'Shields the Chancellor. While it sits, he raises change requests.', flavour: 'It meets five minutes before everything.', shield: true, takeover: 'wgwg' },
+    forms: { side: 'rival', hp: 10, name: 'Subcommittee on Forms', icon: '📋', text: 'Shields the Chancellor. While it sits, he hands out Paperwork.', flavour: 'Its forms have forms.', shield: true, takeover: 'ethics' },
+  };
+  GP.SEATS = 3;
+
+  const seat = (g) => (g.yours().length < GP.SEATS ? null : `All ${GP.SEATS} seats are taken.`);
+  const charter = (key, cost, extra) => Object.assign({ kind: 'village', tier: 'rare', cost, icon: '📜', name: 'Charter: ' + GP.COMMITTEES[key].name, text: 'Seat the ' + GP.COMMITTEES[key].name + '. ' + GP.COMMITTEES[key].text, flavour: GP.COMMITTEES[key].flavour, charter: key, exhaust: true,
+    req: seat, play: (g) => g.addCommittee(key) }, extra || {});
+  const needRival = (g, t) => (t && t.side === 'rival' ? null : 'Drop this on a rival committee.');
+  Object.assign(GP.CARDS, {
+    ch_dreamers: charter('dreamers', 1, { office: 'ch_ethics' }),
+    ch_council: charter('council', 1, { act: 2, office: 'ch_tea' }),
+    ch_mill: charter('mill', 1, { act: 2, office: 'ch_pr' }),
+    ch_debate: charter('debate', 2, { office: 'ch_debate' }),
+    ch_steering: charter('steering', 1, { office: 'ch_steering' }),
+    ch_ethics: charter('ethics', 1, { kind: 'office' }),
+    ch_sayno: charter('sayno', 1, { kind: 'office' }),
+    ch_wgwg: charter('wgwg', 1, { kind: 'office' }),
+    ch_cups: charter('cups', 1, { kind: 'office' }),
+    ch_pr: charter('pr', 1, { kind: 'office' }),
+    ch_tea: charter('tea', 1, { kind: 'office' }),
+    // working the table
+    convene: { kind: 'village', office: 'convene', tier: 'common', name: 'Convene', cost: 1, icon: '🔔', text: 'All your committees act now.', flavour: 'Everyone bring a chair.',
+      play: (g) => g.convene() },
+    quorum: { kind: 'village', office: 'quorum', tier: 'common', name: 'Quorum', cost: 1, icon: '🙋', text: '4 ⚔ for each committee you have, at a rival or the boss.', flavour: 'All in favour? All of you. Lovely.', rival: true,
+      play: (g, t) => g.hitTarget(4 * g.yours().length, t) },
+    vote: { kind: 'office', tier: 'common', name: 'Call a Vote', cost: 1, icon: '🗳️', target: 'rival', text: 'Dissolve a rival committee. Costs favour equal to a third of its quorum.', flavour: 'Ayes to the left. Nobody move.',
+      req: (g, t) => needRival(g, t) || (g.favour >= Math.ceil(t.hp / 3) ? null : `Needs ${Math.ceil(t.hp / 3)} favour.`), play: (g, t) => { g.favour -= Math.ceil(t.hp / 3); g.dissolve(t, 'voted out'); } },
+    rally: { kind: 'village', office: 'vote', tier: 'common', name: 'Rally the Villagers', cost: 1, icon: '🔥', target: 'rival', text: 'Dissolve a rival committee if you have followers equal to a third of its quorum.', flavour: 'Torches optional. Pitchforks encouraged.',
+      req: (g, t) => needRival(g, t) || (g.followers.length >= Math.ceil(t.hp / 3) ? null : `Needs ${Math.ceil(t.hp / 3)} followers.`), play: (g, t) => g.dissolve(t, 'chased out of town') },
+    defund: { kind: 'village', office: 'defund', tier: 'common', name: 'Cut Their Budget', cost: 1, icon: '✂️', target: 'rival', text: '2 coin (or 2 favour): a rival committee loses 8 quorum.', flavour: 'Their biscuits are the first to go.',
+      req: (g, t) => needRival(g, t) || (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : g.res.coin >= 2 ? null : 'Needs 2 coin.'),
+      play: (g, t) => { if (g.act === 3) g.favour -= 2; else g.res.coin -= 2; g.hitCommittee(t, 8); } },
+    coopt: { kind: 'village', office: 'coopt', tier: 'rare', name: 'Take It Over', cost: 2, icon: '🎩', target: 'rival', text: 'A rival committee with 8 quorum or less becomes yours (needs a free seat).', flavour: 'Same people, new letterhead.',
+      req: (g, t) => needRival(g, t) || (t.hp <= 8 ? (seat(g)) : 'Its quorum is still above 8.'), play: (g, t) => g.takeOver(t) },
+    poach: { kind: 'village', office: 'poach', tier: 'common', name: 'Poach a Member', cost: 0, icon: '🪝', target: 'rival', text: 'A rival committee loses 4 quorum. You gain a follower (or 2 favour).', flavour: 'We have better biscuits.',
+      req: needRival, play: (g, t) => { g.hitCommittee(t, 4); if (g.act === 3) g.favour += 2; else g.addFollower('peasant', 'defected from a rival committee.'); } },
+  });
+  for (const k of ['vote', 'defund', 'coopt', 'poach', 'convene', 'quorum']) if (!GP.CARDS[k].office || GP.CARDS[k].kind === 'office') GP.CARDS[k].office = k;
+  GP.CARDS.vote.office = 'vote'; GP.CARDS.rally.office = 'vote';
+  Object.assign(COMBAT, { convene: [0, 3], quorum: [0, 0], vote: [0, 0], rally: [0, 0], defund: [0, 0], coopt: [0, 0], poach: [0, 0] });
+  for (const k in GP.CARDS) if (GP.CARDS[k].charter) { GP.CARDS[k].hit = 0; GP.CARDS[k].guard = 3; }
+
+  GP.REWARD_POOL[1].push('ch_dreamers', 'ch_debate', 'convene', 'poach');
+  GP.REWARD_POOL[2].push('ch_council', 'ch_mill', 'ch_debate', 'ch_steering', 'convene', 'quorum', 'rally', 'defund', 'coopt', 'poach');
+  GP.REWARD_POOL[3].push('ch_ethics', 'ch_sayno', 'ch_wgwg', 'ch_cups', 'ch_pr', 'ch_tea', 'ch_steering', 'convene', 'quorum', 'vote', 'defund', 'coopt', 'poach');
+  // when rival committees show up
+  GP.RIVAL_SCHEDULE = { 1: { 3: 'oldelders' }, 2: { 0: 'tithe', 4: 'gossips' }, 3: { 1: 'riskboard', 2: 'audit', 4: 'brand' } };
 })(typeof window !== 'undefined' ? window : globalThis);

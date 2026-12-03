@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.4**: the whole story as a roguelike deckbuilder (about 20 to 25 minutes), with placeholder pixel art.
+This is **prototype v0.5**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
 
 ## Play
 
@@ -27,10 +27,11 @@ Every decision is a card. You draw 5 a turn and spend energy to play them; the s
 - **Scope Drift.** Each accepted change rewrites the Grail, live, on the Master Plan: wood, a handle, a lid, no jewels, the royal crest, bucket-sized, legs, and finally "more horse".
 - **Resolve and bosses.** Resolve is your health. Each act ends with a boss who shows what they will do next turn: the Village Elder, the Royal Tax Collector, and the Lord Chancellor at the Grand Unveiling. Cards carry ⚔ (argue) and 🛡 (composure) values on top of their normal effect. Run out of resolve and the dream fades.
 - **Curses.** Hangover, Gossip, Debt, Plague Rat, Paperwork, Grudge and Doubt clog your hand, and several hurt you if they are still in hand at the end of a turn. Risky cards (Tavern Bet, Moonshine, Borrow from the Abbey, Leak to the Town Crier) pay now and curse you later. Refused rivals may slip you a Grudge. Curses follow the family into the office.
+- **Committees.** The table has 3 seats for your committees. Charter cards seat them, and each one acts every turn: the Village Council feeds people, the Steering Committee makes your first card free, the Committee for Saying No makes refusals free, and the Debating Society argues for you. Rival committees form too (the Abbey Tithe Board, the Gossip Circle, Pettifog's Risk Board, the Audit Office, the Brand Council). Drag ⚔ cards onto them to argue them down, or Call a Vote, Rally the Villagers, Cut Their Budget, Poach a Member or Take It Over. The Lord Chancellor hides behind two subcommittees that you have to break first.
 - **Events.** Random events between seasons and between meetings, each a choice: a wandering monk, rats, the Goose Uprising, a relic seller, a hedge witch, a royal audit, a vacancy. Some let you remove cards from your deck.
 - **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) The Shed (refuse so much that the King cancels the project), or The Dream Fades (run out of resolve).
 
-Controls: click a card to play it (or drag it into the scene); cards that target an agenda item go onto that item. Keys: 1 to 9 play a card, E ends the turn, Esc cancels.
+Controls: click a card to play it (or drag it into the scene). Drag cards onto agenda items or rival committees to target them. Keys: 1 to 9 play a card, E ends the turn, C opens the Grail and chronicle drawer, Esc cancels.
 
 ## Code
 
@@ -39,6 +40,7 @@ Controls: click a card to play it (or drag it into the scene); cards that target
 | `js/data.js` | Cards, change requests, rivals, endings, tuning |
 | `js/sim.js` | The rules (`GP.Saga`), no DOM, runs in Node. Also `GP.grailName` |
 | `js/sprites.js` | Placeholder pixel sprites drawn from text maps |
+| `js/backdrop.js` | Painted pixel backdrops (sky, clouds, mountains, the King's castle, meadow, office), generated once at half resolution |
 | `js/render.js` | The animated scene (hut, village, office) and `GP.drawGrail`, which draws the Grail from its change list |
 | `js/ui.js` | HUD, hand, agenda, Grail panel, chronicle, modals, sounds |
 | `js/main.js` | Boot and animation loop |

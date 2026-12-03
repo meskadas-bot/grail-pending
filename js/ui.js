@@ -1,4 +1,4 @@
-// Grail Pending v0.3: HUD, hand of cards, agenda, Grail panel, chronicle and modals.
+// Grail Pending v0.5: one game screen (scene, committee table, fanned hand), drawer, and modals.
 (function () {
   const GP = window.GP;
   const $ = (id) => document.getElementById(id);
@@ -20,43 +20,59 @@
     } catch (e) { /* no sound, no problem */ }
   };
 
+  const W = 1280, H = 720;
+
   class UI {
     constructor(app) {
       this.app = app;
       this.armed = null;
       this.modalOpen = false;
       this.lastLog = -1;
-      this.grailCanvas = null;
+      this.scale = 1;
+      this.fit();
+      window.addEventListener('resize', () => this.fit());
       this.bindHand();
       document.addEventListener('keydown', (e) => {
         if (this.modalOpen) return;
         if (e.key === 'e' || e.key === 'E') this.endTurn();
-        if (e.key === 'Escape') { this.armed = null; this.refresh(); }
+        if (e.key === 'Escape') { this.armed = null; this.toggleDrawer(false); this.refresh(); }
+        if (e.key === 'c' || e.key === 'C') this.toggleDrawer();
         const n = +e.key;
         if (n >= 1 && n <= 9) { const c = this.g.hand[n - 1]; if (c) this.tapCard(c.id); }
       });
     }
     get g() { return this.app.game; }
 
+    fit() {
+      this.scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+      $('game').style.transform = `translate(-50%, -50%) scale(${this.scale})`;
+    }
+    // client (screen) coordinates to game coordinates
+    toGame(x, y) { const r = $('game').getBoundingClientRect(); return [(x - r.left) / this.scale, (y - r.top) / this.scale]; }
+    toggleDrawer(open) { const d = $('drawer'); d.classList.toggle('open', open == null ? !d.classList.contains('open') : open); }
+
     toast(text, bad) {
       const t = $('toast');
       t.textContent = text;
       t.className = bad ? 'bad show' : 'show';
       clearTimeout(this.toastT);
-      this.toastT = setTimeout(() => (t.className = ''), 2200);
+      this.toastT = setTimeout(() => (t.className = ''), 2400);
     }
 
     // ---------- cards ----------
     cardHTML(key, opts) {
       opts = opts || {};
       const d = GP.CARDS[key];
-      const office = d.office && this.g.act === 2 && !opts.noOffice ? `<div class="heir">Heir learns: ${esc(GP.CARDS[d.office].name)}</div>` : '';
-      return `<div class="gcard t-${d.tier} k-${d.kind}${opts.disabled ? ' off' : ''}${opts.armed ? ' armed' : ''}${opts.stamp ? ' stamped' : ''}" ${opts.id != null ? `data-id="${opts.id}"` : ''} ${opts.pick != null ? `data-pick="${opts.pick}"` : ''} title="${esc(opts.disabled || d.flavour)}">
-        ${d.kind !== 'choice' ? `<div class="cost">${d.cost == null ? '✖' : d.cost}</div>` : ''}
-        <div class="icon">${d.icon}</div>
+      const office = d.office && this.g.act === 2 && !opts.noOffice && d.office !== key ? `<div class="heir">Heir learns: ${esc(GP.CARDS[d.office].name)}</div>` : '';
+      const tgt = d.target === 'rival' ? '<div class="tgt">→ rival committee</div>' : d.target ? '<div class="tgt">→ agenda item</div>' : '';
+      const style = opts.style ? ` style="${opts.style}"` : '';
+      return `<div class="gcard t-${d.tier} k-${d.kind}${d.charter ? ' charter' : ''}${opts.disabled ? ' off' : ''}${opts.armed ? ' armed' : ''}${opts.stamp ? ' stamped' : ''}" ${opts.id != null ? `data-id="${opts.id}"` : ''} ${opts.pick != null ? `data-pick="${opts.pick}"` : ''}${style} title="${esc(opts.disabled || '')}">
+        ${d.kind !== 'choice' ? `<div class="cost">${d.cost == null ? '✖' : opts.cost != null ? opts.cost : d.cost}</div>` : ''}
+        <div class="art"><span>${d.icon}</span></div>
         <div class="name">${esc(d.name)}</div>
-        <div class="text">${esc(d.text)}${d.target ? ' <b>Target: agenda item.</b>' : ''}</div>
-        ${d.hit || d.guard ? `<div class="combat${this.g.fight ? ' live' : ''}">${d.hit ? `<span>⚔ ${d.hit}</span>` : ''}${d.guard ? `<span>🛡 ${d.guard}</span>` : ''}</div>` : ''}
+        <div class="text">${esc(d.text)}</div>
+        ${tgt}
+        ${d.hit || d.guard ? `<div class="combat${this.g.fight ? ' live' : ''}">${d.hit ? `<span>⚔${d.hit}</span>` : ''}${d.guard ? `<span>🛡${d.guard}</span>` : ''}</div>` : ''}
         <div class="flav">${esc(d.flavour)}</div>
         ${office}
         ${opts.stamp ? `<div class="stamp">${esc(opts.stamp)}</div>` : ''}
@@ -66,6 +82,11 @@
     bindHand() {
       const hand = $('hand');
       let drag = null;
+      const dropTarget = (x, y) => {
+        const over = document.elementFromPoint(x, y);
+        if (!over) return {};
+        return { cr: over.closest('.cr'), cm: over.closest('.cm.rival'), stage: over.closest('#game') && !over.closest('#hand, #drawer') };
+      };
       hand.addEventListener('pointerdown', (e) => {
         const el = e.target.closest('.gcard');
         if (!el || this.modalOpen) return;
@@ -78,17 +99,20 @@
           drag.moving = true;
           drag.ghost = drag.el.cloneNode(true);
           drag.ghost.classList.add('ghost');
-          document.body.appendChild(drag.ghost);
+          drag.ghost.removeAttribute('style');
+          $('game').appendChild(drag.ghost);
           drag.el.classList.add('lifted');
-          if (this.g.needsTarget(drag.id)) { this.armed = drag.id; this.markArmable(); }
+          if (this.g.needsTarget(drag.id)) this.armed = drag.id;
+          this.markTargets(drag.id);
         }
         if (drag.moving) {
-          drag.ghost.style.left = e.clientX - 70 + 'px';
-          drag.ghost.style.top = e.clientY - 90 + 'px';
-          const over = document.elementFromPoint(e.clientX, e.clientY);
-          document.querySelectorAll('.cr.hover').forEach((x) => x.classList.remove('hover'));
-          const cr = over && over.closest('.cr');
-          if (cr) cr.classList.add('hover');
+          const [gx, gy] = this.toGame(e.clientX, e.clientY);
+          drag.ghost.style.left = gx - 75 + 'px';
+          drag.ghost.style.top = gy - 100 + 'px';
+          document.querySelectorAll('.hover').forEach((x) => x.classList.remove('hover'));
+          const t = dropTarget(e.clientX, e.clientY);
+          if (t.cr) t.cr.classList.add('hover');
+          if (t.cm) t.cm.classList.add('hover');
         }
       });
       const up = (e) => {
@@ -97,32 +121,41 @@
         if (!d.moving) return this.tapCard(d.id);
         d.ghost.remove();
         d.el.classList.remove('lifted');
-        const over = document.elementFromPoint(e.clientX, e.clientY);
-        const cr = over && over.closest('.cr');
-        const onStage = over && over.closest('.stage, #agenda');
-        if (cr) this.playCard(d.id, +cr.dataset.cr);
-        else if (onStage && !this.g.needsTarget(d.id)) this.playCard(d.id);
+        const t = dropTarget(e.clientX, e.clientY);
+        if (t.cr) this.playCard(d.id, +t.cr.dataset.cr);
+        else if (t.cm) this.playCard(d.id, +t.cm.dataset.cm);
+        else if (t.stage && !this.g.needsTarget(d.id)) this.playCard(d.id);
         else { if (!this.g.needsTarget(d.id)) this.armed = null; this.refresh(); }
       };
       hand.addEventListener('pointerup', up);
       hand.addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; this.refresh(); });
-      $('agenda').addEventListener('click', (e) => {
-        const cr = e.target.closest('.cr');
-        if (!cr) return;
-        if (this.armed) this.playCard(this.armed, +cr.dataset.cr);
-        else this.toast('Pick a card first, then this agenda item. Or drag a card onto it.');
+      $('game').addEventListener('click', (e) => {
+        const cr = e.target.closest('.cr'), cm = e.target.closest('.cm.rival');
+        if (!cr && !cm) return;
+        const id = +(cr ? cr.dataset.cr : cm.dataset.cm);
+        if (this.armed) this.playCard(this.armed, id);
+        else this.toast(cm ? 'Drag a ⚔ card or a removal card onto a rival committee.' : 'Drag an answer card onto this agenda item, or click the card first.');
       });
       $('endturn').addEventListener('click', () => this.endTurn());
+      $('drawerclose').addEventListener('click', () => this.toggleDrawer(false));
     }
-    markArmable() { document.querySelectorAll('.cr').forEach((x) => x.classList.toggle('armable', !!this.armed)); }
+    markTargets(id) {
+      const d = id != null && this.g.hand.find((c) => c.id === id);
+      const def = d && GP.CARDS[d.key];
+      document.querySelectorAll('.cr').forEach((x) => x.classList.toggle('armable', !!(def && def.target === true)));
+      document.querySelectorAll('.cm.rival').forEach((x) => x.classList.toggle('armable', !!(def && (def.target === 'rival' || def.rival || def.hit))));
+    }
 
     tapCard(id) {
       const g = this.g;
-      if (g.needsTarget(id)) {
-        if (!g.agenda.length) return this.toast('Nothing on the agenda to use that on.', true);
+      const c = g.hand.find((x) => x.id === id);
+      const d = c && GP.CARDS[c.key];
+      if (d && d.target) {
+        if (d.target === true && !g.agenda.length) return this.toast('Nothing on the agenda to use that on.', true);
+        if (d.target === 'rival' && !g.rivals().length) return this.toast('There are no rival committees.', true);
         this.armed = this.armed === id ? null : id;
         this.refresh();
-        if (this.armed) this.toast('Now click an agenda item.');
+        if (this.armed) this.toast(d.target === 'rival' ? 'Now click a rival committee.' : 'Now click an agenda item.');
         return;
       }
       this.playCard(id);
@@ -135,8 +168,11 @@
     endTurn() {
       const g = this.g;
       if (g.pending || g.state !== 'playing') return;
-      if (g.act === 3 && g.agenda.length) {
-        if (!this.confirmSilent) { this.confirmSilent = true; this.toast(`${g.agenda.length} agenda item${g.agenda.length > 1 ? 's' : ''} will pass in silence. Press again to close the meeting.`, true); this.refresh(); return; }
+      if (g.act === 3 && g.agenda.length && !this.confirmSilent) {
+        this.confirmSilent = true;
+        this.toast(`${g.agenda.length} agenda item${g.agenda.length > 1 ? 's' : ''} will pass in silence. Press again to go ahead.`, true);
+        this.refresh();
+        return;
       }
       this.confirmSilent = false;
       this.armed = null;
@@ -149,57 +185,86 @@
     refresh() {
       const g = this.g;
       if (!g) return;
-      this.renderHud();
+      this.renderTop();
+      this.renderTable();
       this.renderAgenda();
       this.renderHand();
       this.renderGrail();
       this.renderLog();
       this.renderModal();
+      if (this.armed) this.markTargets(this.armed);
     }
 
-    renderHud() {
+    renderTop() {
       const g = this.g;
-      const stat = (icon, label, val, cls) => `<span class="stat ${cls || ''}" title="${esc(label)}">${icon} <b>${val}</b> <i>${esc(label)}</i></span>`;
-      let row = stat('❤️', 'resolve', `${g.resolve}/${GP.CONFIG.resolve}`, g.resolve <= 10 ? 'warn' : '') + (g.fight ? stat('🛡', 'composure', g.guard) : '');
+      const chip = (icon, val, label, cls) => `<div class="chip ${cls || ''}" title="${esc(label)}"><span class="ci">${icon}</span><b>${val}</b></div>`;
+      let row = `<div class="chip resolve ${g.resolve <= 10 ? 'warn' : ''}" title="Resolve: your health"><span class="ci">❤️</span><b>${g.resolve}</b><i class="bar"><i style="width:${Math.max(0, g.resolve) / GP.CONFIG.resolve * 100}%"></i></i></div>`;
+      if (g.fight) row += chip('🛡', g.guard, 'Composure: blocks the next attack');
       if (g.act < 3) {
-        row += stat('🌾', 'grain', g.res.grain, g.res.grain <= g.followers.length ? 'warn' : '') + stat('🪵', 'timber', g.res.timber) + stat('🪙', 'coin', g.res.coin) +
-          stat('👥', 'followers', `${g.followers.length}/${g.capacity()}`) + stat('💭', 'vision', g.vision) + stat('⚒️', 'Grail work', `${g.progress}/${GP.CONFIG.progressNeeded}`);
+        row += chip('🌾', g.res.grain, 'Grain. Everyone eats 1 a season.', g.res.grain <= g.followers.length ? 'warn' : '') + chip('🪵', g.res.timber, 'Timber') + chip('🪙', g.res.coin, 'Coin') +
+          chip('👥', `${g.followers.length}/${g.capacity()}`, 'Followers / room') + chip('💭', g.vision, 'Vision') + chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       } else {
-        row += stat('⭐', 'favour', g.favour, g.favour < 2 ? 'warn' : '') + stat('⏳', "King's patience", g.patience, g.patience <= 2 ? 'warn' : '') + stat('📜', 'your credit', g.credit + '%', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '') +
-          stat('⚒️', 'Grail work', `${g.progress}/${GP.CONFIG.progressNeeded}`) + stat('🧾', 'clerks', g.clerks);
+        row += chip('⭐', g.favour, 'Favour', g.favour < 2 ? 'warn' : '') + chip('⏳', g.patience, "King's patience", g.patience <= 2 ? 'warn' : '') + chip('📜', g.credit + '%', 'Your credit', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '') +
+          chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       }
-      const who = g.fight ? `${GP.BOSSES[g.fight.key].name}: ${Math.max(0, g.fight.hp)}/${g.fight.maxHp}` : g.act < 3 ? `${g.founder.name}, age ${g.founder.age}` : `${g.heir.name}, age ${g.heir.age} · meeting ${g.meeting}/${GP.CONFIG.meetings}`;
-      $('hud').innerHTML = `<div class="hud-row"><span class="act">${ACTS[g.act]}</span><span class="year">Year ${g.year} · ${esc(who)}</span></div><div class="hud-row">${row}</div>`;
+      $('counters').innerHTML = row;
       $('goal').textContent = g.goal();
+      const who = g.act < 3 ? `${g.founder.name}, ${g.founder.age}` : `${g.heir.name}, ${g.heir.age}`;
+      $('actbox').innerHTML = `<div class="act">${ACTS[g.act].split(' · ')[1]}</div><div class="sub">${ACTS[g.act].split(' · ')[0]} · Year ${g.year} · ${esc(who)}</div>
+        <button id="medallion" title="The Grail and the chronicle (C)"><canvas id="minigrail" width="64" height="64"></canvas></button>`;
+      const mc = $('minigrail').getContext('2d'); mc.imageSmoothingEnabled = false; GP.drawGrail(mc, 32, 54, 2, g.muts);
+      $('medallion').onclick = () => this.toggleDrawer();
+    }
+
+    renderTable() {
+      const g = this.g;
+      const plaque = (c) => {
+        const d = GP.COMMITTEES[c.key];
+        const hp = c.side === 'rival' ? `<i class="q"><i style="width:${Math.max(0, c.hp) / c.maxHp * 100}%"></i></i><span class="qn">quorum ${Math.max(0, c.hp)}</span>` : '';
+        return `<div class="cm ${c.side}" data-cm="${c.id}" title="${esc(d.flavour)}"><span class="ci">${d.icon}</span><div class="cb"><b>${esc(d.name)}</b><span>${esc(d.text)}</span>${hp}</div></div>`;
+      };
+      const mine = g.yours();
+      let left = '<div class="th">Your committees</div>' + mine.map(plaque).join('');
+      for (let i = mine.length; i < GP.SEATS; i++) left += `<div class="cm empty"><span class="ci">🪑</span><div class="cb"><span>${i === mine.length ? 'Empty seat: play a Charter card' : 'Empty seat'}</span></div></div>`;
+      $('yours').innerHTML = left;
+      const rv = g.rivals();
+      $('rivals').classList.toggle('compact', rv.length > 3);
+      $('rivals').innerHTML = rv.length ? '<div class="th">Rival committees</div>' + rv.map(plaque).join('') : '';
     }
 
     renderAgenda() {
       const g = this.g, el = $('agenda');
-      if (g.act !== 3) { el.hidden = true; return; }
+      if (g.act !== 3 || !g.agenda.length) { el.hidden = true; return; }
       el.hidden = false;
-      const items = g.agenda.map((cr) => {
+      el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Agenda · meeting ${g.meeting} of ${GP.CONFIG.meetings}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
         const r = GP.RIVALS[cr.by], ch = GP.CHANGES[cr.key];
-        return `<div class="cr${this.armed ? ' armable' : ''}" data-cr="${cr.id}"><div class="who">${esc(r.name)} · ${esc(r.role)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
-      }).join('');
-      el.innerHTML = `<div class="agenda-h">${g.fight ? "The Grand Unveiling" : `Agenda, meeting ${g.meeting} of ${GP.CONFIG.meetings}`}</div><div class="agenda-row">${items || '<div class="hint">The agenda is clear. Use the time well. (Nobody else will.)</div>'}</div>`;
+        return `<div class="cr" data-cr="${cr.id}"><div class="who">${esc(r.name)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
+      }).join('')}</div>`;
     }
 
     renderHand() {
       const g = this.g;
-      $('hand').innerHTML = g.hand.map((c) => this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, GP.CARDS[c.key].target && g.agenda[0] ? g.agenda[0].id : undefined), armed: this.armed === c.id })).join('') || '<div class="hint">No cards left in hand.</div>';
-      const pip = (n, max) => '●'.repeat(Math.max(0, n)) + '○'.repeat(Math.max(0, max - n));
-      const label = g.act === 3 ? 'Hours' : 'Energy';
+      const n = g.hand.length;
+      const spread = Math.min(150, 640 / Math.max(1, n));
+      $('hand').innerHTML = g.hand.map((c, i) => {
+        const off = i - (n - 1) / 2;
+        const d = GP.CARDS[c.key];
+        const tgt = d.target === true && g.agenda[0] ? g.agenda[0].id : d.target === 'rival' && g.rivals()[0] ? g.rivals()[0].id : undefined;
+        const style = `left:${360 + off * spread - 75}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 5}px) rotate(${off * 4}deg); z-index:${10 + i}`;
+        return this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt), armed: this.armed === c.id, style, cost: g.costOf(c) });
+      }).join('');
+      const max = g.maxEnergy();
+      $('energy').innerHTML = `<div class="orb"><b>${g.energy}</b><span>/${max}</span></div><div class="ol">${g.act === 3 ? 'hours' : 'energy'}</div>`;
       const curses = g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length;
-      $('deckinfo').innerHTML = `<span class="pips">${label} ${pip(g.energy, g.maxEnergy())}</span><span class="hint">Draw ${g.drawPile.length} · Discard ${g.discard.length} · Deck ${g.deck.length}${curses ? ` · <b class="cursed">${curses} curse${curses > 1 ? 's' : ''}</b>` : ''}</span>`;
+      $('piles').innerHTML = `<span title="Draw pile">📚 ${g.drawPile.length}</span><span title="Discard pile">🗑️ ${g.discard.length}</span>${curses ? `<span class="cursed" title="Curses in your deck">☠ ${curses}</span>` : ''}`;
       const btn = $('endturn');
-      btn.textContent = g.fight ? 'End turn' : g.act === 3 ? (this.confirmSilent ? 'Close meeting anyway' : 'Close the meeting') : 'End the season';
+      btn.textContent = g.fight ? 'End turn' : g.act === 3 ? (this.confirmSilent ? 'Close anyway' : 'Close meeting') : 'End season';
       btn.disabled = !!g.pending || g.state !== 'playing';
     }
 
     renderGrail() {
       const g = this.g;
-      if (!this.grailCanvas) this.grailCanvas = $('grailview');
-      const ctx = this.grailCanvas.getContext('2d');
+      const ctx = $('grailview').getContext('2d');
       ctx.imageSmoothingEnabled = false;
       ctx.clearRect(0, 0, 220, 190);
       GP.drawGrail(ctx, 115, 150, 5, g.muts);
@@ -208,9 +273,9 @@
       const name = drift <= lim ? (g.muts.length ? 'the Holy Grail, mostly' : 'the Holy Grail') : GP.grailName(g.muts);
       const changes = g.muts.map((m) => `<li>${esc(m.key === 'spare' ? 'Spare parts from the cupboard' : GP.CHANGES[m.key].title)} <span class="sev">+${m.sev}</span></li>`).join('');
       $('grailinfo').innerHTML = `<p class="gname">Currently: <b>${esc(name)}</b></p>
-        <div class="meter" title="Drift: how far the Grail has moved from the dream. Up to ${lim} it is still the Grail."><span style="width:${Math.min(100, drift * 12.5)}%" class="${drift > lim ? 'bad' : ''}"></span><em style="left:${lim * 12.5}%"></em></div>
+        <div class="meter"><span style="width:${Math.min(100, drift * 12.5)}%" class="${drift > lim ? 'bad' : ''}"></span><em style="left:${lim * 12.5}%"></em></div>
         <p class="hint">Drift ${drift} · still the Grail up to ${lim}</p>
-        <div class="meter" title="Your share of the credit. Below ${GP.CONFIG.stolenBelow}% the King gets the glory."><span style="width:${g.credit}%" class="${g.credit < GP.CONFIG.stolenBelow ? 'bad' : 'good'}"></span><em style="left:${GP.CONFIG.stolenBelow}%"></em></div>
+        <div class="meter"><span style="width:${g.credit}%" class="${g.credit < GP.CONFIG.stolenBelow ? 'bad' : 'good'}"></span><em style="left:${GP.CONFIG.stolenBelow}%"></em></div>
         <p class="hint">Your credit ${g.credit}%${g.act < 3 ? ' (all yours, for now)' : ''}</p>
         ${changes ? `<ul class="changes">${changes}</ul>` : `<p class="hint">${g.act < 3 ? 'The dream is still pure. Nobody has had any input yet.' : 'No changes yet. Suspicious.'}</p>`}`;
     }
@@ -219,7 +284,7 @@
       const g = this.g;
       if (g.log.length === this.lastLog) return;
       this.lastLog = g.log.length;
-      $('log').innerHTML = '<h3>Chronicle</h3>' + g.log.slice(-40).reverse().map((l) => `<p class="${l.cls}"><span class="y">Y${l.year}</span> ${esc(l.text)}</p>`).join('');
+      $('log').innerHTML = '<h3>Chronicle</h3>' + g.log.slice(-60).reverse().map((l) => `<p class="${l.cls}"><span class="y">Y${l.year}</span> ${esc(l.text)}</p>`).join('');
     }
 
     // ---------- modals ----------
@@ -294,7 +359,8 @@
         <p>Every choice is a card. Play cards to forage, rant at strangers and dream, until the exile hut becomes a village and the village builds a Grail Workshop.</p>
         <p>Then the King notices. What happens after that involves meetings.</p>
         <p>Bad cards will find their way into your deck: hangovers, debts, grudges, paperwork. Bosses will come for your resolve. Random things will happen.</p>
-        <p class="hint">Click a card to play it, or drag it into the scene. Cards that target an agenda item go onto that item. E ends the season. Hover a card to read its flavour text.</p>
+        <p>Charter committees to work for you every turn. Rival committees will form too: argue them down, vote them out, defund them or take them over.</p>
+        <p class="hint">Click a card to play it, or drag it into the scene. Drag cards onto agenda items or rival committees to target them. E ends the turn, C opens the chronicle.</p>
         <div class="btns"><button class="primary" id="go">Begin the dream</button></div>`, (m) => {
         m.querySelector('#go').onclick = () => { this.introOpen = false; this.closeModal(); this.refresh(); };
       });

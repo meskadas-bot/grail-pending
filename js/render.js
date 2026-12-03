@@ -95,7 +95,7 @@
     consumeFx() {
       const g = this.g;
       for (const e of g.fx.splice(0)) {
-        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; this.floats.push({ text: e.text, x: x + this.rand(-20, 20), y, t: 0, color: e.color || '#fff' }); }
+        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; const n = this.floats.filter((f) => f.at === e.at && f.t < 1).length; this.floats.push({ at: e.at, text: e.text, x: x + this.rand(-14, 14), y: y + n * 18, t: -n * 0.25, color: e.color || '#fff' }); }
         else if (e.type === 'join') { const a = this.actor(e.id, 'peasant', true); a.tx = this.rand(160, 500); a.ty = this.rand(290, 370); a.wait = 0; }
         else if (e.type === 'leave') { const a = this.actors.get(e.id); if (a) { a.leaving = true; a.tx = -40; a.ty = 320; a.wait = 0; } }
         else if (e.type === 'build') this.pop[e.key] = 1;
@@ -167,6 +167,7 @@
       ctx.textAlign = 'center';
       this.floats = this.floats.filter((f) => (f.t += dt) < 2.2);
       for (const f of this.floats) {
+        if (f.t < 0) continue;
         ctx.globalAlpha = Math.min(1, 2.2 - f.t);
         ctx.fillStyle = '#000'; ctx.fillText(f.text, f.x + 1, f.y - f.t * 30 + 1);
         ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y - f.t * 30);
@@ -198,24 +199,14 @@
 
     drawOutdoors() {
       const ctx = this.ctx, g = this.g, act1 = g.act === 1;
-      // sky
-      const sky = ctx.createLinearGradient(0, 0, 0, 260);
-      if (act1) { sky.addColorStop(0, '#1d1b3a'); sky.addColorStop(0.6, '#5b3a5e'); sky.addColorStop(1, '#c0704a'); }
-      else { sky.addColorStop(0, '#5f9fd6'); sky.addColorStop(1, '#cfe6ee'); }
-      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, 260);
-      if (act1) { ctx.fillStyle = '#fff'; for (const [x, y, s] of this.stars) { ctx.globalAlpha = 0.3 + 0.3 * Math.sin(this.t * 2 + x); ctx.fillRect(x, y, s, s); } ctx.globalAlpha = 1; }
-      else { ctx.fillStyle = 'rgba(255,255,255,.8)'; for (let i = 0; i < 4; i++) { const x = ((this.t * 8 + i * 260) % (W + 200)) - 100; ctx.fillRect(x, 40 + i * 22, 90, 14); ctx.fillRect(x + 20, 30 + i * 22, 50, 12); } }
+      // painted backdrop: the sky drifts slowly, the land stays put
+      const bd = GP.backdrop(act1 ? 'dusk' : 'day');
+      ctx.imageSmoothingEnabled = false;
+      const off = (this.t * 3) % W;
+      ctx.drawImage(bd.sky, -off, 0, W, H);
+      ctx.drawImage(bd.sky, W - off, 0, W, H);
       this.drawVisionInSky(480, 150, act1 ? 3 : 3.4);
-      // hills
-      ctx.fillStyle = act1 ? '#2a3324' : '#6c9a4a';
-      for (let x = 0; x < W; x += 8) { const h = 30 + Math.sin(x / 90) * 18 + Math.sin(x / 37) * 6; ctx.fillRect(x, 260 - h, 8, h); }
-      // ground
-      ctx.fillStyle = act1 ? '#3d4a2c' : '#7cae55'; ctx.fillRect(0, 250, W, H - 250);
-      ctx.fillStyle = act1 ? '#35412a' : '#6d9e4a'; for (let i = 0; i < 70; i++) ctx.fillRect((i * 131) % W, 262 + ((i * 53) % 130), 6, 2);
-      // road on the left
-      ctx.fillStyle = act1 ? '#5a4a36' : '#b89a6a'; ctx.beginPath(); ctx.moveTo(0, 300); ctx.lineTo(150, 315); ctx.lineTo(150, 335); ctx.lineTo(0, 345); ctx.fill();
-      // forest on the right
-      for (let i = 0; i < 9; i++) { const x = 760 + (i % 5) * 42 + (i > 4 ? 20 : 0), y = 250 + (i > 4 ? 40 : 0); this.tree(x, y, act1); }
+      ctx.drawImage(bd.land, 0, 0, W, H);
       if (act1) this.drawExile(); else this.drawVillage();
       this.drawActors();
       if (this.herald) this.drawHerald();
@@ -326,7 +317,7 @@
 
     drawBoss() {
       const ctx = this.ctx, g = this.g, f = g.fight, b = GP.BOSSES[f.key];
-      const x = g.act === 3 ? 730 : 760, y = g.act === 3 ? 396 : 370;
+      const x = g.act === 3 ? 640 : 600, y = 330;
       const sx = this.shake > 0 ? Math.sin(this.t * 80) * 6 * this.shake : 0;
       const spr = GP.sprite(b.sprite, 7);
       ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.ellipse(x, y, 40, 8, 0, 0, 7); ctx.fill(); ctx.restore();
@@ -356,14 +347,8 @@
 
     drawOffice() {
       const ctx = this.ctx, g = this.g;
-      // panelled wall and floor
-      ctx.fillStyle = '#5a3d2a'; ctx.fillRect(0, 0, W, 300);
-      ctx.fillStyle = '#4a3020'; for (let x = 0; x < W; x += 64) ctx.fillRect(x, 0, 4, 300);
-      ctx.fillStyle = '#3a2618'; ctx.fillRect(0, 292, W, 8);
-      ctx.fillStyle = '#7a5a3a'; ctx.fillRect(0, 300, W, 100);
-      ctx.fillStyle = '#6a4a2e'; for (let y = 300; y < H; y += 20) ctx.fillRect(0, y, W, 2);
-      // windows
-      for (const wx of [60, 800]) { ctx.fillStyle = '#9fc6e6'; ctx.fillRect(wx, 40, 90, 120); ctx.fillStyle = '#3a2618'; ctx.fillRect(wx + 43, 40, 4, 120); ctx.fillRect(wx, 98, 90, 4); ctx.strokeStyle = '#2a1a10'; ctx.lineWidth = 4; ctx.strokeRect(wx, 40, 90, 120); }
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(GP.backdrop('office').land, 0, 0, W, H);
       // the Master Plan on the wall
       const px = 330, py = 18, pw = 300, ph = 230;
       ctx.fillStyle = '#c8931a'; ctx.fillRect(px - 8, py - 8, pw + 16, ph + 16);

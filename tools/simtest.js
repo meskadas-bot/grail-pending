@@ -6,10 +6,22 @@ const vm = require('vm');
 for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.join(__dirname, '..', 'js', f), 'utf8'), { filename: f });
 const GP = globalThis.GP;
 
-const VILLAGE_PRIO = ['debt', 'buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
-const REWARD_PRIO = { 1: ['midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
+const VILLAGE_PRIO = ['debt', 'ch_council', 'ch_mill', 'ch_debate', 'ch_dreamers', 'ch_steering', 'buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
+const REWARD_PRIO = { 1: ['ch_dreamers', 'ch_debate', 'poach', 'midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['ch_council', 'ch_mill', 'ch_debate', 'ch_steering', 'coopt', 'rally', 'craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['ch_sayno', 'ch_ethics', 'ch_pr', 'vote', 'coopt', 'ch_tea', 'precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
+
+function attackRivals(g) {
+  for (let i = 0; i < 6; i++) {
+    const r = g.weakestRival(); if (!r) return;
+    const tries = ['coopt', 'vote', 'rally', 'defund', 'poach'];
+    let done = false;
+    for (const k of tries) { const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id, r.id)); if (c) { g.play(c.id, r.id); done = true; break; } }
+    if (!done) { const c = g.hand.filter((x) => (GP.CARDS[x.key].hit || 0) >= 3 && !g.needsTarget(x.id) && !g.canPlay(x.id, r.id)).sort((a, b) => GP.CARDS[b.key].hit - GP.CARDS[a.key].hit)[0]; if (c && !g.fight) { g.play(c.id, r.id); done = true; } }
+    if (!done) return;
+  }
+}
 
 function villageTurn(g) {
+  if (!g.fight) attackRivals(g);
   for (let guard = 0; guard < 20; guard++) {
     // food first if starving soon
     const eat = 1 + g.followers.length - 3 * g.buildings.field;
@@ -48,9 +60,10 @@ function officeTurn(g, strat) {
     else if (want === 'accept') playKey(['nod'], cr);
   }
   if (g.drift() >= 1 && g.muts.length) playKey(['original']);
+  attackRivals(g);
   if (g.fight) for (let i = 0; i < 10; i++) { const c = g.hand.filter((x) => !g.canPlay(x.id) && !g.needsTarget(x.id)).sort((a, b) => (GP.CARDS[b.key].hit || 0) + (GP.CARDS[b.key].guard || 0) - (GP.CARDS[a.key].hit || 0) - (GP.CARDS[a.key].guard || 0))[0]; if (!c) break; g.play(c.id); if (!g.fight) break; }
   for (let guard = 0; guard < 10; guard++) {
-    const order = g.patience <= 2 ? ['paperwork', 'debt', 'flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['paperwork', 'debt', 'memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
+    const order = g.patience <= 2 ? ['paperwork', 'debt', 'ch_sayno', 'ch_tea', 'flatter', 'clerk', 'takecredit', 'worklate', 'lunch', 'footnote', 'memo'] : ['paperwork', 'debt', 'ch_sayno', 'ch_pr', 'ch_ethics', 'ch_cups', 'ch_tea', 'ch_wgwg', 'ch_steering', 'ch_debate', 'convene', 'quorum', 'memo', 'clerk', 'takecredit', 'footnote', 'worklate', 'lunch', 'flatter'];
     if (g.progress >= GP.CONFIG.progressNeeded) order.splice(order.indexOf('worklate'), 1);
     if (!playKey(order)) break;
   }
@@ -81,17 +94,17 @@ function run(seed, strat, verbose) {
 const N = +process.argv[2] || 200;
 if (process.argv[3]) { run(+process.argv[3], process.argv[4] || 'balanced', true); process.exit(); }
 for (const strat of Object.keys(STRATS)) {
-  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0, curses = 0, res = 0;
+  const ends = {}; const t = { 1: 0, 2: 0, 3: 0 }; let prog = 0, cred = 0, stuck = 0, curses = 0, res = 0, mine = 0, diss = 0;
   const names = {};
   for (let i = 0; i < N; i++) {
     const { g, actTurns } = run(1000 + i, strat);
     if (g.state !== 'ended') { stuck++; continue; }
     ends[g.result.kind] = (ends[g.result.kind] || 0) + 1;
     for (const a of [1, 2, 3]) t[a] += actTurns[a];
-    prog += g.progress; cred += g.credit; curses += g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length; res += g.resolve;
+    prog += g.progress; cred += g.credit; curses += g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length; res += g.resolve; mine += g.yours().length; diss += g.stats.dissolved || 0;
     names[g.result.name] = (names[g.result.name] || 0) + 1;
   }
   const done = N - stuck;
-  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)} curses ${(curses / done).toFixed(1)} resolve ${(res / done).toFixed(0)}`);
+  console.log(`${strat.padEnd(10)} ends ${JSON.stringify(ends)} stuck ${stuck} | turns/act ${[1, 2, 3].map((a) => (t[a] / done).toFixed(1)).join(' / ')} | progress ${(prog / done).toFixed(1)} credit ${(cred / done).toFixed(0)} curses ${(curses / done).toFixed(1)} resolve ${(res / done).toFixed(0)} committees ${(mine / done).toFixed(1)} dissolved ${(diss / done).toFixed(1)}`);
   console.log('   ', Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, c]) => `${c}× ${n}`).join(' · '));
 }
