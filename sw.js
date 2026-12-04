@@ -1,0 +1,31 @@
+// Grail Pending service worker: lets the installed game start offline.
+// Game files: network first (so a new version shows up straight away), cache as the fallback.
+// Google Fonts: cache first, they never change.
+const CACHE = 'grail-pending-v0.6';
+const SHELL = [
+  './', 'index.html', 'style.css', 'manifest.webmanifest',
+  'js/data.js', 'js/sim.js', 'js/sprites.js', 'js/backdrop.js', 'js/render.js', 'js/ui.js', 'js/main.js', 'js/mobile.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
+    e.respondWith(caches.open(CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((res) => { c.put(req, res.clone()); return res; }))));
+    return;
+  }
+  if (url.origin !== location.origin) return;
+  e.respondWith(
+    fetch(req)
+      .then((res) => { if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); } return res; })
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html')))
+  );
+});

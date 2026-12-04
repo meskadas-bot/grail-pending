@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.5**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
+This is **prototype v0.6**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
 
 ## Play
 
@@ -15,6 +15,12 @@ python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
 Add `?seed=123` to the URL to replay a specific run.
+
+### On a phone
+
+Open the live build and turn the phone sideways. On Android it goes fullscreen and locks to landscape on the first tap. To get it as an app with its own icon, use **Add to Home Screen** (Safari's Share menu on iPhone, Chrome's menu on Android). Installed, it launches fullscreen in landscape and works offline.
+
+Touch controls: tap a card to zoom it so you can read it, tap again to play it. Drag a card onto an agenda item or a rival committee to target it (the lifted card floats above your finger). Tap an agenda item, a committee or a counter to read its small print full size. Tap the little Grail for the chronicle.
 
 ## How it plays
 
@@ -31,7 +37,7 @@ Every decision is a card. You draw 5 a turn and spend energy to play them; the s
 - **Events.** Random events between seasons and between meetings, each a choice: a wandering monk, rats, the Goose Uprising, a relic seller, a hedge witch, a royal audit, a vacancy. Some let you remove cards from your deck.
 - **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) The Shed (refuse so much that the King cancels the project), or The Dream Fades (run out of resolve).
 
-Controls: click a card to play it (or drag it into the scene). Drag cards onto agenda items or rival committees to target them. Keys: 1 to 9 play a card, E ends the turn, C opens the Grail and chronicle drawer, Esc cancels.
+Controls (desktop): click a card to play it (or drag it into the scene). Drag cards onto agenda items or rival committees to target them. Keys: 1 to 9 play a card, E ends the turn, C opens the Grail and chronicle drawer, Esc cancels.
 
 ## Code
 
@@ -44,7 +50,10 @@ Controls: click a card to play it (or drag it into the scene). Drag cards onto a
 | `js/render.js` | The animated scene (hut, village, office) and `GP.drawGrail`, which draws the Grail from its change list |
 | `js/ui.js` | HUD, hand, agenda, Grail panel, chronicle, modals, sounds |
 | `js/main.js` | Boot and animation loop |
+| `js/mobile.js` | Phones: fullscreen and landscape lock on first touch, the "turn sideways" notice, service worker registration |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Installable web app: offline cache (network first, so new versions show straight away), fullscreen landscape launch, home-screen icons |
 | `tools/simtest.js` | Headless balance check: a bot plays many sagas with several office strategies (`node tools/simtest.js 200`) |
 | `tools/bundle.js` | Builds a single-file `dist/grail-pending.html` for sharing |
+| `tools/make-icons.js` | Draws the app icons with the game's own Grail renderer (needs Playwright) |
 
 Design doc: see the project's Claude Doc "Holy Grail Bureaucracy: Game Design Doc" (section "Direction update: the Grail Saga").

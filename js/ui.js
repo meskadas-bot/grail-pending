@@ -29,8 +29,14 @@
       this.modalOpen = false;
       this.lastLog = -1;
       this.scale = 1;
+      this.focus = null; // touch: the card zoomed for reading; a second tap plays it
+      this.touch = matchMedia('(pointer: coarse)').matches;
+      document.documentElement.classList.toggle('touch', this.touch);
       this.fit();
-      window.addEventListener('resize', () => this.fit());
+      const refit = () => { this.fit(); setTimeout(() => this.fit(), 250); };
+      window.addEventListener('resize', refit);
+      window.addEventListener('orientationchange', refit);
+      if (window.visualViewport) visualViewport.addEventListener('resize', refit);
       this.bindHand();
       document.addEventListener('keydown', (e) => {
         if (this.modalOpen) return;
@@ -43,9 +49,16 @@
     }
     get g() { return this.app.game; }
 
+    // Scale the 1280x720 table to fit the screen, inside the notch / home-bar safe areas.
     fit() {
-      this.scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-      $('game').style.transform = `translate(-50%, -50%) scale(${this.scale})`;
+      const cs = getComputedStyle($('viewport'));
+      const pl = parseFloat(cs.paddingLeft) || 0, pr = parseFloat(cs.paddingRight) || 0, pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+      const w = window.innerWidth - pl - pr, h = window.innerHeight - pt - pb;
+      this.scale = Math.min(w / W, h / H);
+      const el = $('game');
+      el.style.left = pl + w / 2 + 'px';
+      el.style.top = pt + h / 2 + 'px';
+      el.style.transform = `translate(-50%, -50%) scale(${this.scale})`;
     }
     // client (screen) coordinates to game coordinates
     toGame(x, y) { const r = $('game').getBoundingClientRect(); return [(x - r.left) / this.scale, (y - r.top) / this.scale]; }
@@ -87,16 +100,19 @@
         if (!over) return {};
         return { cr: over.closest('.cr'), cm: over.closest('.cm.rival'), stage: over.closest('#game') && !over.closest('#hand, #drawer') };
       };
+      // where a dragged card points: under the cursor, or at the lifted card's centre on touch
+      const aim = (e, d) => e.clientY - (d.touch ? 143 * this.scale : 0);
       hand.addEventListener('pointerdown', (e) => {
         const el = e.target.closest('.gcard');
         if (!el || this.modalOpen) return;
-        drag = { id: +el.dataset.id, el, x: e.clientX, y: e.clientY, moving: false, ghost: null };
+        drag = { id: +el.dataset.id, el, x: e.clientX, y: e.clientY, moving: false, ghost: null, touch: e.pointerType !== 'mouse' };
         el.setPointerCapture(e.pointerId);
       });
       hand.addEventListener('pointermove', (e) => {
         if (!drag) return;
-        if (!drag.moving && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 8) {
+        if (!drag.moving && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > (drag.touch ? 14 : 8)) {
           drag.moving = true;
+          this.setFocus(null);
           drag.ghost = drag.el.cloneNode(true);
           drag.ghost.classList.add('ghost');
           drag.ghost.removeAttribute('style');
@@ -107,10 +123,11 @@
         }
         if (drag.moving) {
           const [gx, gy] = this.toGame(e.clientX, e.clientY);
+          // on touch, hold the card above the finger so you can see where it lands
           drag.ghost.style.left = gx - 75 + 'px';
-          drag.ghost.style.top = gy - 100 + 'px';
+          drag.ghost.style.top = gy - (drag.touch ? 250 : 100) + 'px';
           document.querySelectorAll('.hover').forEach((x) => x.classList.remove('hover'));
-          const t = dropTarget(e.clientX, e.clientY);
+          const t = dropTarget(e.clientX, aim(e, drag));
           if (t.cr) t.cr.classList.add('hover');
           if (t.cm) t.cm.classList.add('hover');
         }
@@ -118,7 +135,13 @@
       const up = (e) => {
         if (!drag) return;
         const d = drag; drag = null;
-        if (!d.moving) return this.tapCard(d.id);
+        if (d.moving) e = { clientX: e.clientX, clientY: aim(e, d) };
+        if (!d.moving) {
+          // touch: first tap zooms the card so it can be read, second tap plays it
+          if (d.touch && this.focus !== d.id) return this.setFocus(d.id);
+          this.setFocus(null);
+          return this.tapCard(d.id);
+        }
         d.ghost.remove();
         d.el.classList.remove('lifted');
         const t = dropTarget(e.clientX, e.clientY);
@@ -129,7 +152,17 @@
       };
       hand.addEventListener('pointerup', up);
       hand.addEventListener('pointercancel', () => { if (drag && drag.ghost) drag.ghost.remove(); drag = null; this.refresh(); });
+      // tapping anywhere outside the hand puts a zoomed card back
+      document.addEventListener('pointerdown', (e) => {
+        if (this.focus != null && !e.target.closest('#hand')) this.setFocus(null);
+        if (!$('peek').hidden) $('peek').hidden = true;
+      }, true);
       $('game').addEventListener('click', (e) => {
+        // touch: small print on the table is hard to read at phone size, so a tap shows it full size
+        if (this.touch && !this.armed) {
+          const info = e.target.closest('.cr, .cm, .chip, #goal');
+          if (info) return this.peek(info);
+        }
         const cr = e.target.closest('.cr'), cm = e.target.closest('.cm.rival');
         if (!cr && !cm) return;
         const id = +(cr ? cr.dataset.cr : cm.dataset.cm);
@@ -146,6 +179,26 @@
       document.querySelectorAll('.cm.rival').forEach((x) => x.classList.toggle('armable', !!(def && (def.target === 'rival' || def.rival || def.hit))));
     }
 
+    peek(el) {
+      const box = $('peek');
+      const lines = el.classList.contains('chip') ? [el.getAttribute('title') + ': ' + el.innerText.trim()] : el.innerText.split('\n').map((x) => x.trim()).filter(Boolean);
+      box.innerHTML = `<b>${esc(lines[0])}</b>${lines.slice(1).map((l) => `<div>${esc(l)}</div>`).join('')}${el.matches('.cr') ? '<i>Drag an answer card onto it to respond.</i>' : el.matches('.cm.rival') ? '<i>Drag a ⚔ or removal card onto it.</i>' : ''}`;
+      box.hidden = false;
+      clearTimeout(this.peekT);
+      this.peekT = setTimeout(() => (box.hidden = true), 5000);
+    }
+    setFocus(id) {
+      if (this.focus === id) return;
+      this.focus = id;
+      document.querySelectorAll('#hand .gcard.focus').forEach((x) => x.classList.remove('focus'));
+      if (id == null) return;
+      const el = document.querySelector(`#hand .gcard[data-id="${id}"]`);
+      if (!el) return;
+      el.classList.add('focus');
+      const why = el.getAttribute('title');
+      const d = GP.CARDS[(this.g.hand.find((c) => c.id === id) || {}).key] || {};
+      this.toast(why ? why : d.target === 'rival' ? 'Tap again, then tap a rival. Or drag it onto one.' : d.target ? 'Tap again, then tap an agenda item. Or drag it onto one.' : 'Tap again to play it.', !!why);
+    }
     tapCard(id) {
       const g = this.g;
       const c = g.hand.find((x) => x.id === id);
@@ -155,7 +208,7 @@
         if (d.target === 'rival' && !g.rivals().length) return this.toast('There are no rival committees.', true);
         this.armed = this.armed === id ? null : id;
         this.refresh();
-        if (this.armed) this.toast(d.target === 'rival' ? 'Now click a rival committee.' : 'Now click an agenda item.');
+        if (this.armed) this.toast(d.target === 'rival' ? `Now ${this.touch ? 'tap' : 'click'} a rival committee.` : `Now ${this.touch ? 'tap' : 'click'} an agenda item.`);
         return;
       }
       this.playCard(id);
@@ -253,6 +306,10 @@
         const style = `left:${360 + off * spread - 75}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 5}px) rotate(${off * 4}deg); z-index:${10 + i}`;
         return this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt), armed: this.armed === c.id, style, cost: g.costOf(c) });
       }).join('');
+      if (this.focus != null) {
+        const f = document.querySelector(`#hand .gcard[data-id="${this.focus}"]`);
+        if (f) f.classList.add('focus'); else this.focus = null;
+      }
       const max = g.maxEnergy();
       $('energy').innerHTML = `<div class="orb"><b>${g.energy}</b><span>/${max}</span></div><div class="ol">${g.act === 3 ? 'hours' : 'energy'}</div>`;
       const curses = g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length;
@@ -360,7 +417,7 @@
         <p>Then the King notices. What happens after that involves meetings.</p>
         <p>Bad cards will find their way into your deck: hangovers, debts, grudges, paperwork. Bosses will come for your resolve. Random things will happen.</p>
         <p>Charter committees to work for you every turn. Rival committees will form too: argue them down, vote them out, defund them or take them over.</p>
-        <p class="hint">Click a card to play it, or drag it into the scene. Drag cards onto agenda items or rival committees to target them. E ends the turn, C opens the chronicle.</p>
+        <p class="hint">${this.touch ? 'Tap a card to read it, tap again to play it. Drag cards onto agenda items or rival committees to target them. Tap the little Grail for the chronicle.' : 'Click a card to play it, or drag it into the scene. Drag cards onto agenda items or rival committees to target them. E ends the turn, C opens the chronicle.'}</p>
         <div class="btns"><button class="primary" id="go">Begin the dream</button></div>`, (m) => {
         m.querySelector('#go').onclick = () => { this.introOpen = false; this.closeModal(); this.refresh(); };
       });
