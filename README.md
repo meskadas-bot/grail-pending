@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.7**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
+This is **prototype v0.8**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
 
 ## Play
 
@@ -15,6 +15,8 @@ python3 -m http.server 8000   # then open http://localhost:8000
 ```
 
 Add `?seed=123` to the URL to replay a specific run.
+
+The village goes through the seasons (spring blossom, summer butterflies, autumn leaves and geese, winter snow), one per turn. The office meets in a different room each meeting: the Great Hall, the Royal Scrying Call (a medieval Teams meeting, with camera tiles, mutes and a frozen raven link), the Open-Plan Scriptorium, the Hybrid Moot (half the council in a crystal ball) and an Away-Day in the Castle Garden. Reaching the office gives you **Hack the Scrying Call**, which only works in the online meetings.
 
 ### On a phone
 

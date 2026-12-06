@@ -25,8 +25,25 @@
     },
   };
 
-  function paint(kind) {
-    const p = PAL[kind];
+  // Seasons: overrides on top of the day palette; at dusk they are tinted toward the night sky.
+  const SEASON = {
+    spring: { tree: ['#a8dc68', '#6cb048', '#3e8436', '#255c2c'], blossom: ['#ffe0ec', '#f4b0cc', '#d4789e', '#8a4a6a'], grass: ['#96d466', '#80c055', '#6aac48', '#559540'], hill: ['#8cc462', '#68a84e', '#468440'], flowers: 120 },
+    summer: { flowers: 50 },
+    autumn: { tree: ['#f6c850', '#e48a30', '#b8502a', '#6a2e1e'], alt: ['#ecd264', '#c8a038', '#8a7a2a', '#4a4a20'], grass: ['#a8b058', '#94a04c', '#7e8c42', '#68763a'], hill: ['#b8a050', '#9a8840', '#7a6a34'], path: ['#c8a870', '#a88a58'], flowers: 0, cloud: ['#fff4e4', '#f4e0c8', '#d8c0a4', '#b09880'], sky: ['#3f7ab8', '#6a9ccc', '#a8c4dc', '#e8d8bc'] },
+    winter: { tree: ['#f4f8ff', '#3a6a50', '#24503c', '#163626'], grass: ['#f4f8ff', '#e6eef8', '#d4e0ee', '#b8c8dc'], hill: ['#f4f8ff', '#dfe8f4', '#c4d2e4'], path: ['#c8c0b0', '#a8a090'], sky: ['#5a7aa4', '#7f9cc0', '#a8bed8', '#d4e0ec'], cloud: ['#f4f6fa', '#dde4ee', '#bcc8d8', '#94a4bc'], mount: ['#a4b4d0', '#8494b4', '#66769a'], flowers: 0, snowy: true },
+  };
+  function palette(kind, season) {
+    const base = PAL[kind], o = SEASON[season] || {};
+    const p = Object.assign({}, base);
+    const tint = (arr) => kind === 'dusk' ? arr.map((h) => { const c = mix(hex(h), hex('#2a2050'), 0.5); return '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''); }) : arr;
+    for (const k of ['tree', 'grass', 'hill', 'path', 'mount', 'blossom', 'alt']) if (o[k]) p[k] = tint(o[k]);
+    if (kind === 'day') for (const k of ['sky', 'cloud']) if (o[k]) p[k] = o[k];
+    p.flowers = o.flowers == null ? 50 : o.flowers; p.snowy = !!o.snowy;
+    return p;
+  }
+
+  function paint(kind, season) {
+    const p = palette(kind, season);
     const sky = document.createElement('canvas'); sky.width = BW; sky.height = BH;
     const land = document.createElement('canvas'); land.width = BW; land.height = BH;
     const sd = sky.getContext('2d').createImageData(BW, BH), ld = land.getContext('2d').createImageData(BW, BH);
@@ -76,7 +93,7 @@
         const depth = y - r;
         const snowLine = 22 + hash(x, 7) * 6;
         let c;
-        if (y < HORIZON - 38 && depth < snowLine) c = lit ? sn[0] : sn[1];
+        if ((y < HORIZON - 38 || p.snowy) && depth < snowLine + (p.snowy ? 18 : 0)) c = lit ? sn[0] : sn[1];
         else c = lit ? mc[0] : depth > 30 ? mc[2] : mc[1];
         if (!lit && (x + y) % 11 === 0 && depth > 6) c = mc[2];
         if (lit && (x - y) % 13 === 0 && depth > 26) c = mc[1];
@@ -103,13 +120,15 @@
 
     // rolling hills
     const hc = p.hill.map(P);
+    void hc;
     for (let x = 0; x < BW; x++) {
       const h = HORIZON - 4 - Math.sin(x / 40) * 5 - Math.sin(x / 17 + 1) * 2;
       for (let y = Math.floor(h); y < HORIZON + 14; y++) put(ld, x, y, y - h < 2 ? hc[0] : hash(x, y) > 0.8 ? hc[2] : hc[1]);
     }
     // treeline: round crowns lit from the top left
-    const tc = p.tree.map(P);
+    const bl = p.blossom ? p.blossom.map(P) : null, al = p.alt ? p.alt.map(P) : null;
     const crown = (cx, cy, r) => {
+      const tc = (bl && hash(cx, r) > 0.6) ? bl : (al && hash(cx, r) > 0.55) ? al : p.tree.map(P);
       for (let y = cy - r; y <= cy + r; y++) for (let x = cx - r; x <= cx + r; x++) {
         const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy * 1.1);
         if (d > r + (hash(x, y) - 0.5) * 1.6) continue;
@@ -134,7 +153,9 @@
     }
     // grass tufts and flowers
     for (let i = 0; i < 260; i++) { const x = Math.floor(hash(i, 31) * BW), y = HORIZON + 16 + Math.floor(hash(i, 32) * (BH - HORIZON - 16)); put(ld, x, y, gc[3]); put(ld, x + 1, y - 1, gc[3]); }
-    if (kind === 'day') for (let i = 0; i < 50; i++) { const x = Math.floor(hash(i, 41) * BW), y = HORIZON + 20 + Math.floor(hash(i, 42) * 60); put(ld, x, y, P(hash(i, 43) > 0.5 ? '#fff6c8' : '#f0a0c0')); }
+    if (p.snowy) for (let i = 0; i < 260; i++) { const x = Math.floor(hash(i, 31) * BW), y = HORIZON + 16 + Math.floor(hash(i, 32) * (BH - HORIZON - 16)); put(ld, x, y, gc[2]); put(ld, x + 1, y - 1, gc[1]); }
+    const fl = kind === 'day' ? p.flowers : Math.floor(p.flowers / 3);
+    for (let i = 0; i < fl; i++) { const x = Math.floor(hash(i, 41) * BW), y = HORIZON + 20 + Math.floor(hash(i, 42) * 70); put(ld, x, y, P(hash(i, 43) > 0.66 ? '#fff6c8' : hash(i, 43) > 0.33 ? '#f0a0c0' : '#b8a0f0')); }
     // dirt road from the left, winding to the castle
     const pc = p.path.map(P);
     for (let y = HORIZON + 12; y < BH; y++) {
@@ -208,7 +229,8 @@
 
   const cache = {};
   GP.backdrop = function (kind) {
-    if (!cache[kind]) cache[kind] = kind === 'office' ? office() : paint(kind);
+    // kind: 'day', 'dusk', 'day:winter', 'dusk:autumn', ... or 'office'
+    if (!cache[kind]) { const [k, season] = kind.split(':'); cache[kind] = k === 'office' ? office() : paint(k, season || 'summer'); }
     return cache[kind];
   };
 })(typeof window !== 'undefined' ? window : globalThis);

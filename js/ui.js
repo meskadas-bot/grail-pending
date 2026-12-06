@@ -271,7 +271,7 @@
       $('counters').innerHTML = row;
       $('goal').textContent = g.goal();
       const who = g.act < 3 ? `${g.founder.name}, ${g.founder.age}` : `${g.heir.name}, ${g.heir.age}`;
-      $('actbox').innerHTML = `<div class="act">${ACTS[g.act].split(' · ')[1]}</div><div class="sub">${ACTS[g.act].split(' · ')[0]} · Year ${g.year} · ${esc(who)}</div>
+      $('actbox').innerHTML = `<div class="act">${ACTS[g.act].split(' · ')[1]}</div><div class="sub">${ACTS[g.act].split(' · ')[0]} · ${g.act < 3 ? g.season() + ', ' : ''}Year ${g.year} · ${esc(who)}</div>
         <button id="medallion" title="The Grail and the chronicle (C)"><canvas id="minigrail" width="64" height="64"></canvas></button>`;
       const mc = $('minigrail').getContext('2d'); mc.imageSmoothingEnabled = false; GP.drawGrail(mc, 32, 54, 2, g.muts);
       $('medallion').onclick = () => this.toggleDrawer();
@@ -297,7 +297,7 @@
       const g = this.g, el = $('agenda');
       if (g.act !== 3 || !g.agenda.length) { el.hidden = true; return; }
       el.hidden = false;
-      el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Agenda · meeting ${g.meeting} of ${GP.CONFIG.meetings}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
+      el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Agenda · meeting ${g.meeting} of ${GP.CONFIG.meetings} · ${esc(g.room().name)}${g.room().online ? ' (by scrying mirror)' : ''}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
         const r = GP.RIVALS[cr.by], ch = GP.CHANGES[cr.key];
         return `<div class="cr" data-cr="${cr.id}"><div class="who">${esc(r.name)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
       }).join('')}</div>`;
