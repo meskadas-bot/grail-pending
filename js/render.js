@@ -200,7 +200,8 @@
     drawOutdoors() {
       const ctx = this.ctx, g = this.g, act1 = g.act === 1;
       // painted backdrop: the sky drifts slowly, the land stays put
-      const bd = GP.backdrop(act1 ? 'dusk' : 'day');
+      const season = (g.season ? g.season() : 'Summer').toLowerCase();
+      const bd = GP.backdrop((act1 ? 'dusk' : 'day') + ':' + season);
       ctx.imageSmoothingEnabled = false;
       const off = (this.t * 3) % W;
       ctx.drawImage(bd.sky, -off, 0, W, H);
@@ -209,7 +210,48 @@
       ctx.drawImage(bd.land, 0, 0, W, H);
       if (act1) this.drawExile(); else this.drawVillage();
       this.drawActors();
+      this.drawWeather(season, act1);
       if (this.herald) this.drawHerald();
+    }
+
+    // Seasonal life in the scene: snow, falling leaves, blossom, fireflies and passing birds.
+    drawWeather(season, night) {
+      const ctx = this.ctx, t = this.t;
+      const n = { winter: 90, autumn: 34, spring: 30, summer: night ? 24 : 10 }[season];
+      for (let i = 0; i < n; i++) {
+        const h1 = Math.sin(i * 91.7) * 43758.5453, r1 = h1 - Math.floor(h1);
+        const h2 = Math.sin(i * 17.3) * 12345.678, r2 = h2 - Math.floor(h2);
+        if (season === 'winter') {
+          const sp = 18 + r2 * 26, y = (r1 * H + t * sp) % H, x = (r2 * W + Math.sin(t * 0.8 + i) * 14 + t * 6) % W;
+          ctx.fillStyle = r1 > 0.5 ? '#ffffff' : '#dfe8f8'; const sz = r2 > 0.7 ? 4 : 2; ctx.fillRect(Math.floor(x), Math.floor(y), sz, sz);
+        } else if (season === 'autumn' || season === 'spring') {
+          const sp = 22 + r2 * 20, y = (r1 * H + t * sp) % H, x = (r2 * W + t * (30 + r1 * 20) + Math.sin(t * 2 + i) * 20) % W;
+          const cols = season === 'autumn' ? ['#e8902e', '#c8502a', '#f2c450', '#a86a22'] : ['#ffd8e8', '#f4b0cc', '#ffffff', '#f8c4d8'];
+          ctx.fillStyle = cols[i % 4]; const flip = Math.sin(t * 4 + i) > 0;
+          ctx.fillRect(Math.floor(x), Math.floor(y), flip ? 4 : 2, flip ? 2 : 4);
+        } else if (night) {
+          // fireflies over the dusk meadow
+          const x = (r2 * W + Math.sin(t * 0.7 + i) * 30) % W, y = 270 + r1 * 120 + Math.sin(t * 1.3 + i * 2) * 12;
+          const a = 0.5 + 0.5 * Math.sin(t * 3 + i * 5); ctx.fillStyle = `rgba(255,240,140,${a})`; ctx.fillRect(Math.floor(x), Math.floor(y), 3, 3);
+        } else {
+          // butterflies
+          const x = (r2 * W + t * 25 + Math.sin(t + i) * 40) % W, y = 290 + r1 * 90 + Math.sin(t * 2 + i) * 18;
+          const flap = Math.sin(t * 14 + i) > 0; ctx.fillStyle = i % 2 ? '#ffffff' : '#f6d04a';
+          ctx.fillRect(Math.floor(x) - (flap ? 3 : 1), Math.floor(y), flap ? 3 : 1, 3); ctx.fillRect(Math.floor(x) + 1, Math.floor(y), flap ? 3 : 1, 3);
+        }
+      }
+      // a flock of birds now and then (geese head south in autumn)
+      if (season !== 'winter') {
+        const cyc = 26, ph = (t % cyc) / cyc;
+        if (ph < 0.45) {
+          const dir = season === 'autumn' ? -1 : 1, bx = dir > 0 ? -60 + ph / 0.45 * (W + 120) : W + 60 - ph / 0.45 * (W + 120), by = 70 + Math.sin(Math.floor(t / cyc) * 3) * 25;
+          ctx.fillStyle = night ? '#1a1430' : '#2a2a3a';
+          for (let k = 0; k < 5; k++) { const ox = bx - dir * Math.abs(k - 2) * 14, oy = by + Math.abs(k - 2) * 8, w = Math.sin(t * 9 + k) > 0 ? 1 : 0;
+            ctx.fillRect(ox - 5, oy - w * 2, 5, 2); ctx.fillRect(ox, oy, 2, 2); ctx.fillRect(ox + 2, oy - w * 2, 5, 2); }
+        }
+      }
+      // winter: a little smoke from the hut, and frost at the edges
+      if (season === 'winter') { ctx.fillStyle = 'rgba(230,240,255,0.10)'; ctx.fillRect(0, 0, W, 8); ctx.fillRect(0, H - 8, W, 8); }
     }
 
     tree(x, y, dark) {
@@ -346,9 +388,57 @@
     }
 
     drawOffice() {
+      const g = this.g;
+      const room = g.fight ? 'hall' : g.room().key;
+      if (room === 'scry') return this.drawCall();
+      this.ctx.imageSmoothingEnabled = false;
+      if (room === 'openplan') this.drawOpenPlan();
+      else if (room === 'garden') this.drawGarden();
+      else this.ctx.drawImage(GP.backdrop('office').land, 0, 0, W, H);
+      this.drawMeeting(room);
+    }
+
+    // ---- meeting rooms ----
+    drawOpenPlan() {
+      const ctx = this.ctx;
+      // whitewashed walls, too many windows, inspirational tapestries
+      ctx.fillStyle = '#e8dcc4'; ctx.fillRect(0, 0, W, 300);
+      ctx.fillStyle = '#d8c8a8'; for (let x = 0; x < W; x += 64) ctx.fillRect(x, 0, 2, 300);
+      for (const wx of [40, 760]) { ctx.fillStyle = '#7fbcec'; ctx.fillRect(wx, 30, 150, 120); ctx.fillStyle = '#5e9a48'; ctx.fillRect(wx, 118, 150, 32); ctx.fillStyle = '#6b4a2a'; ctx.fillRect(wx + 73, 30, 4, 120); ctx.fillRect(wx, 88, 150, 4); ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 6; ctx.strokeRect(wx, 30, 150, 120); }
+      ctx.fillStyle = '#2f5a8a'; ctx.fillRect(220, 20, 90, 120); ctx.fillStyle = '#f2c230'; ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center';
+      ctx.fillText('SYNERGY', 265, 60); ctx.fillText('IS', 265, 80); ctx.fillText('SACRED', 265, 100);
+      ctx.fillStyle = '#7a2a5a'; ctx.fillRect(650, 20, 90, 120); ctx.fillStyle = '#fbe9c4'; ctx.fillText('THINK', 695, 60); ctx.fillText('OUTSIDE', 695, 80); ctx.fillText('THE KEEP', 695, 100);
+      // a "free mead" tap and a beanbag made of a sack
+      ctx.fillStyle = '#6b3f1f'; ctx.fillRect(30, 250, 60, 50); ctx.fillStyle = '#c8931a'; ctx.fillRect(48, 228, 24, 24); ctx.fillStyle = '#3a2618'; ctx.fillRect(56, 252, 8, 8);
+      ctx.fillStyle = '#3a2618'; ctx.font = 'bold 11px Alegreya, Georgia, serif'; ctx.fillText('FREE MEAD', 60, 244);
+      ctx.fillText('FRIDAYS', 60, 290);
+      ctx.fillStyle = '#b8955a'; ctx.beginPath(); ctx.ellipse(930, 300, 34, 20, 0, 0, 7); ctx.fill();
+      // hot desks
+      ctx.fillStyle = '#c8b090'; ctx.fillRect(0, 300, W, 100);
+      ctx.fillStyle = '#b8a080'; for (let y = 300; y < H; y += 12) ctx.fillRect(0, y, W, 1);
+      ctx.fillStyle = '#3a2618'; ctx.font = 'bold 12px Alegreya, Georgia, serif'; ctx.fillText('HOT TRESTLE: NO STOOLS RESERVED', 140, 186);
+      ctx.fillStyle = '#8a5a32'; ctx.fillRect(70, 192, 140, 8);
+    }
+    drawGarden() {
+      const ctx = this.ctx, bd = GP.backdrop('day:summer');
+      const off = (this.t * 3) % W;
+      ctx.drawImage(bd.sky, -off, 0, W, H); ctx.drawImage(bd.sky, W - off, 0, W, H);
+      ctx.drawImage(bd.land, 0, 0, W, H);
+      this.drawWeather('summer', false);
+      // bunting
+      const cols = ['#c8283a', '#f2c230', '#2f5a8a', '#3f7a3a'];
+      for (let i = 0; i < 24; i++) { const x = 20 + i * 40, y = 16 + Math.sin(i / 23 * Math.PI) * 26; ctx.fillStyle = cols[i % 4]; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 24, y + 2); ctx.lineTo(x + 12, y + 22); ctx.fill(); }
+      ctx.fillStyle = '#5a3a20'; ctx.fillRect(0, 14, W, 2);
+      // flipchart on an easel
+      ctx.fillStyle = '#5a3a20'; ctx.fillRect(60, 160, 6, 140); ctx.fillRect(130, 160, 6, 140); ctx.fillRect(95, 150, 6, 150);
+      ctx.fillStyle = '#fbf6e8'; ctx.fillRect(50, 120, 100, 120);
+      ctx.fillStyle = '#b3262e'; ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center';
+      ctx.fillText('BLUE SKY', 100, 145); ctx.fillText('THINKING', 100, 162);
+      ctx.fillStyle = '#23406e'; ctx.fillText('(it is', 100, 190); ctx.fillText('raining)', 100, 206);
+    }
+    // the in-person meeting: Master Plan, throne, table and rivals; in the hybrid moot, half of them are in a crystal ball
+    drawMeeting(room) {
       const ctx = this.ctx, g = this.g;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(GP.backdrop('office').land, 0, 0, W, H);
       // the Master Plan on the wall
       const px = 330, py = 18, pw = 300, ph = 230;
       ctx.fillStyle = '#c8931a'; ctx.fillRect(px - 8, py - 8, pw + 16, ph + 16);
@@ -368,14 +458,18 @@
       for (let i = 0; i < g.clerks; i++) { const x = 70 + i * 60; ctx.fillStyle = '#4b2e1c'; ctx.fillRect(x - 20, 340, 40, 16); const s = GP.sprite('clerk', 3); ctx.drawImage(s, x - s.width / 2, 342 - s.height); }
       // the long table with rivals behind it
       const seats = ['pettifog', 'quill', 'render', 'flanders', 'chamberlain'];
+      const remote = room === 'hybrid' ? ['render', 'flanders'] : [];
+      if (remote.length) this.drawCrystalBall(258, 70, remote);
+      const lines = room === 'garden' ? ['Let us take this beyond the moat.', 'Circle back after the trust fall!'] : room === 'openplan' ? ['Is this stool taken?', 'A quick parley?'] : room === 'hybrid' ? ['Pardon, go thou ahead.', 'The orb is on mute!'] : ['Point of order!', 'One small change...'];
       seats.forEach((k, i) => {
+        if (remote.includes(k)) return;
         const x = 260 + i * 110, active = g.agenda.some((a) => a.by === k);
         const s = GP.sprite(GP.RIVALS[k].sprite, 3);
         const hop = active ? Math.abs(Math.sin(this.t * 6 + i)) * 4 : 0;
         ctx.drawImage(s, x - s.width / 2, 300 - s.height - hop);
-        if (active) this.bubble(x, 238 - hop, i % 2 ? 'Point of order!' : 'One small change...');
+        if (active) this.bubble(x, 238 - hop, lines[i % 2]);
       });
-      ctx.fillStyle = '#6b3f1f'; ctx.fillRect(200, 296, 560, 26); ctx.fillStyle = '#4b2e1c'; ctx.fillRect(200, 318, 560, 6);
+      ctx.fillStyle = room === 'garden' ? '#a8784a' : room === 'openplan' ? '#d8c09a' : '#6b3f1f'; ctx.fillRect(200, 296, 560, 26); ctx.fillStyle = '#4b2e1c'; ctx.fillRect(200, 318, 560, 6);
       ctx.fillRect(220, 324, 10, 40); ctx.fillRect(730, 324, 10, 40);
       // paperwork grows every meeting
       const stacks = 2 + g.meeting * 2 + g.muts.length;
@@ -387,6 +481,99 @@
       if (g.heir) ctx.fillText(`${g.heir.name}, Junior Under-Clerk`, hx + 120, hy - 8);
     }
   }
+
+  // The Royal Scrying Call: a medieval Teams meeting. A gallery of camera tiles with close-up faces,
+  // mute marks, raised hands, a frozen feed, a camera-off tile, and the call bar along the bottom.
+  Renderer.prototype.drawCall = function () {
+    const ctx = this.ctx, g = this.g, t = this.t;
+    ctx.imageSmoothingEnabled = false;
+    // the call window: dark oak panelling with a gilt edge
+    ctx.fillStyle = '#2a1a10'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#331f12'; for (let x = 0; x < W; x += 48) ctx.fillRect(x, 0, 2, H);
+    const secs = 3600 + Math.floor(t);
+    const clock = `${Math.floor(secs / 3600)}:${String(Math.floor(secs / 60) % 60).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+    // the gallery: 3 x 2 camera tiles
+    const people = [['The King', 'aristocrat', 'king'], ...['pettifog', 'quill', 'render', 'flanders'].map((k) => [GP.RIVALS[k].name.split(',')[0], GP.RIVALS[k].sprite, k]), [g.heir ? g.heir.name + ' (thee)' : 'Thee', 'clerk', 'you']];
+    const bgs = { king: ['#8a1a20', '#c8931a'], pettifog: ['#5a6a7a', '#3a4a5a'], quill: ['#7a6a4a', '#5a4a30'], render: ['#4a6a4a', '#2e4a30'], flanders: ['#4a3a5a', '#2a1e3a'], you: ['#6a5a4a', '#4a3a2a'] };
+    const tw = 186, th = 88, gx = 198, gy = 48;
+    people.forEach(([name, spr, k], i) => {
+      const x = gx + (i % 3) * (tw + 4), y = gy + Math.floor(i / 3) * (th + 4);
+      const active = g.agenda.some((a) => a.by === k) || (k === 'king' && Math.floor(t / 5) % 4 === 0);
+      const frozen = k === 'render' && Math.floor(t / 7) % 3 === 1;
+      const camOff = k === 'flanders';
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, tw, th); ctx.clip();
+      // each one's "room" behind them
+      const [b1, b2] = bgs[k]; const bg = ctx.createLinearGradient(0, y, 0, y + th); bg.addColorStop(0, b1); bg.addColorStop(1, b2); ctx.fillStyle = bg; ctx.fillRect(x, y, tw, th);
+      if (k === 'king') { ctx.fillStyle = '#f2c230'; ctx.fillRect(x + 20, y + 10, 10, 40); ctx.fillRect(x + tw - 30, y + 10, 10, 40); } // throne posts
+      if (k === 'pettifog') { ctx.fillStyle = '#2e3a48'; for (let yy = y; yy < y + th; yy += 10) for (let xx = x + ((yy / 10) % 2) * 10; xx < x + tw; xx += 20) ctx.fillRect(xx, yy, 18, 8); } // stone keep
+      if (k === 'quill') { ctx.fillStyle = '#3a2a18'; ctx.fillRect(x + 10, y + 8, 40, 60); ctx.fillStyle = '#c9a050'; for (let yy = y + 12; yy < y + 66; yy += 9) ctx.fillRect(x + 12, yy, 36, 5); } // bookshelf of hymnals
+      if (k === 'render') { // a "virtual background": the Holy Land, badly cut out
+        ctx.fillStyle = '#f0c870'; ctx.fillRect(x, y + 60, tw, th); ctx.fillStyle = '#7fbcec'; ctx.fillRect(x, y, tw, 60); ctx.fillStyle = '#e8b050'; ctx.beginPath(); ctx.arc(x + 150, y + 20, 10, 0, 7); ctx.fill();
+        ctx.fillStyle = '#3f7a3a'; ctx.fillRect(x + 24, y + 30, 4, 34); ctx.fillRect(x + 14, y + 28, 24, 5); }
+      if (camOff) {
+        ctx.fillStyle = '#6a1a2a'; ctx.beginPath(); ctx.arc(x + tw / 2, y + 42, 26, 0, 7); ctx.fill(); ctx.strokeStyle = '#d4a548'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#f2c230'; ctx.textAlign = 'center'; ctx.font = '24px "Jacquarda Bastarda 9", serif'; ctx.fillText('AC', x + tw / 2, y + 50);
+      } else {
+        // close-up camera: head and shoulders
+        const s = GP.sprite(spr, 7); const bob = frozen ? 0 : active ? Math.abs(Math.sin(t * 7 + i)) * 3 : Math.sin(t * 1.4 + i) * 1.5;
+        const lean = k === 'you' ? Math.sin(t * 0.5) * 4 : 0;
+        if (k === 'render' && !frozen) { ctx.fillStyle = 'rgba(80,160,80,.5)'; ctx.fillRect(x + tw / 2 - 46 + lean, y + 6, 92, th); } // green-screen halo
+        ctx.drawImage(s, x + tw / 2 - s.width / 2 + lean, y + 6 - bob);
+        if (k === 'quill') { const cx = x + 4 + ((t * 14) % (tw - 26)); ctx.fillStyle = '#e8a040'; ctx.fillRect(cx, y + 70, 18, 9); ctx.fillRect(cx + 14, y + 65, 6, 6); ctx.fillRect(cx - 3, y + 66, 3, 6); } // the nun's cat walks across the camera
+        if (k === 'you' && Math.floor(t / 4) % 3 === 0) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x, y, tw, th); } // your candle gutters
+      }
+      if (frozen) { ctx.fillStyle = 'rgba(20,10,30,.55)'; ctx.fillRect(x, y, tw, th); ctx.fillStyle = '#ffd27a'; ctx.textAlign = 'center'; ctx.font = 'italic bold 12px Alegreya, Georgia, serif'; ctx.fillText('The raven is lost. Reconnecting...', x + tw / 2, y + 44); }
+      ctx.restore();
+      // tile frame: gold when speaking, like the glowing border on a call
+      ctx.strokeStyle = active && !frozen ? '#ffe27a' : '#5a3a20'; ctx.lineWidth = active && !frozen ? 3 : 2; ctx.strokeRect(x + 1, y + 1, tw - 2, th - 2);
+      // name tag with a mic mark
+      const muted = k === 'flanders' || k === 'you' || (k === 'quill' && !active);
+      ctx.fillStyle = 'rgba(20,12,6,.7)'; ctx.fillRect(x + 4, y + th - 18, Math.min(tw - 8, 20 + name.length * 6), 14);
+      this.micIcon(x + 12, y + th - 11, muted);
+      ctx.fillStyle = '#fbe9c4'; ctx.textAlign = 'left'; ctx.font = 'bold 10px Alegreya, Georgia, serif'; ctx.fillText(name, x + 20, y + th - 7);
+      if (k === 'pettifog') { ctx.fillStyle = '#f2c230'; ctx.fillRect(x + tw - 22, y + th - 24, 16, 18); ctx.fillStyle = '#3a2208'; for (let f = 0; f < 4; f++) ctx.fillRect(x + tw - 20 + f * 3, y + th - 30, 2, 7); ctx.fillRect(x + tw - 20, y + th - 22, 11, 9); } // hand raised. Again.
+      if (active && !frozen && !camOff) { const lines = { king: 'Canst thou all see my scroll?', pettifog: 'Point of order!', quill: 'Thou art on mute.', render: 'Sorry, go thou ahead.', you: 'Er...' }; this.bubble(x + tw / 2, y + 16, lines[k] || 'One small change...'); }
+    });
+    // reactions float up the gallery now and then
+    const rp = (t % 9) / 9;
+    if (rp < 0.4) { ctx.globalAlpha = 1 - rp / 0.4; ctx.fillStyle = '#ffe27a'; ctx.font = '18px "Jacquarda Bastarda 9", serif'; ctx.textAlign = 'center'; ctx.fillText(['Huzzah!', 'Aye!', 'Prithee no', 'Fie!'][Math.floor(t / 9) % 4], 300 + (Math.floor(t / 9) % 3) * 180, 230 - rp * 120); ctx.globalAlpha = 1; }
+    // the call bar: Parley, Folk, Raise Hand, React, Camera, Mic, Share Scroll, Leave
+    ctx.fillStyle = '#4a2e18'; ctx.fillRect(0, 338, W, 62); ctx.fillStyle = '#d4a548'; ctx.fillRect(0, 338, W, 2);
+    const btn = (x, label, draw, on) => { ctx.fillStyle = on ? '#6a4a2a' : '#5a3a20'; ctx.fillRect(x - 26, 342, 52, 42); ctx.strokeStyle = '#8a6420'; ctx.lineWidth = 1; ctx.strokeRect(x - 25.5, 342.5, 51, 41); draw(x, 356); ctx.fillStyle = '#fbe9c4'; ctx.font = 'bold 9px Alegreya, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillText(label, x, 379); };
+    const px = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+    btn(224, 'Parley', (x, y) => { px('#f3e6c8', x - 9, y - 7, 18, 12); px('#f3e6c8', x - 5, y + 5, 4, 4); });
+    btn(282, 'Folk', (x, y) => { px('#f3e6c8', x - 9, y - 6, 6, 6); px('#f3e6c8', x + 3, y - 6, 6, 6); px('#f3e6c8', x - 11, y + 1, 10, 6); px('#f3e6c8', x + 1, y + 1, 10, 6); });
+    btn(340, 'Raise Hand', (x, y) => { px('#f2c230', x - 6, y - 4, 12, 12); for (let f = 0; f < 4; f++) px('#f2c230', x - 6 + f * 3, y - 10, 2, 6); px('#f2c230', x + 6, y - 2, 4, 3); });
+    btn(398, 'React', (x, y) => { px('#f2c230', x - 8, y - 8, 16, 16); px('#3a2208', x - 4, y - 4, 2, 2); px('#3a2208', x + 2, y - 4, 2, 2); px('#3a2208', x - 4, y + 3, 8, 2); });
+    btn(470, 'Camera', (x, y) => { px('#f3e6c8', x - 10, y - 6, 14, 12); px('#f3e6c8', x + 4, y - 3, 6, 6); px('#8a6420', x - 6, y - 2, 6, 4); }, true);
+    btn(528, 'Mic', (x, y) => this.micIcon(x, y, true, 2));
+    btn(586, 'Share Scroll', (x, y) => { px('#c9a96a', x - 10, y - 8, 20, 3); px('#f3e6c8', x - 8, y - 5, 16, 11); px('#c9a96a', x - 10, y + 6, 20, 3); });
+    ctx.fillStyle = '#8e1b1b'; ctx.fillRect(630, 346, 96, 34); ctx.strokeStyle = '#d4a548'; ctx.strokeRect(630.5, 346.5, 95, 33);
+    ctx.fillStyle = '#fbe9c4'; ctx.font = 'bold 13px Alegreya, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillText('Leave', 678, 362); ctx.font = 'italic 9px Alegreya, Georgia, serif'; ctx.fillText('(not permitted)', 678, 374);
+    // timer and the recording seal, left of the controls
+    ctx.fillStyle = '#fbe9c4'; ctx.font = 'bold 12px Alegreya, Georgia, serif'; ctx.textAlign = 'left'; 
+    // the chat, as a scroll in the corner
+    ctx.fillStyle = '#f3e6c8'; ctx.fillRect(740, 346, 214, 36); ctx.fillStyle = '#5a3a20'; ctx.textAlign = 'left'; ctx.font = 'italic 10px Alegreya, Georgia, serif';
+    const chat = [['Sir Pettifog', 'Can we take this offline?'], ['Sister Quill', 'Thou art still on mute.'], ['Lord Flanders', 'Sorry, my horse is in the room'], ['A raven', 'is writing a very long message...']][Math.floor(t / 6) % 4];
+    ctx.font = 'bold 10px Alegreya, Georgia, serif'; ctx.fillText(chat[0] + ':', 746, 360); ctx.textAlign = 'right'; ctx.fillStyle = Math.floor(t * 2) % 2 ? '#e0463a' : '#8e1b1b'; ctx.fillText('● REC ' + clock, 948, 360); ctx.fillStyle = '#5a3a20'; ctx.textAlign = 'left'; ctx.font = 'italic 10px Alegreya, Georgia, serif'; ctx.fillText(chat[1], 746, 375);
+  };
+  // a little pixel microphone (a horn), crossed out when muted
+  Renderer.prototype.micIcon = function (x, y, muted, s) {
+    const ctx = this.ctx; s = s || 1;
+    ctx.fillStyle = '#f3e6c8'; ctx.fillRect(x - 2 * s, y - 5 * s, 4 * s, 7 * s); ctx.fillRect(x - 3 * s, y + 1 * s, 6 * s, 1 * s); ctx.fillRect(x - 0.5 * s, y + 2 * s, 1 * s, 2 * s);
+    if (muted) { ctx.strokeStyle = '#e0463a'; ctx.lineWidth = 1.5 * s; ctx.beginPath(); ctx.moveTo(x - 4 * s, y - 5 * s); ctx.lineTo(x + 4 * s, y + 4 * s); ctx.stroke(); }
+  };
+  // a crystal ball on a stand, with two remote attendees inside (for the hybrid moot)
+  Renderer.prototype.drawCrystalBall = function (cx, cy, who) {
+    const ctx = this.ctx, t = this.t, g = this.g;
+    ctx.fillStyle = '#5a3a20'; ctx.fillRect(cx - 30, cy + 70, 60, 12); ctx.fillRect(cx - 6, cy + 82, 12, 130); ctx.fillRect(cx - 34, cy + 206, 68, 10);
+    const gr = ctx.createRadialGradient(cx - 20, cy - 10, 10, cx, cy + 10, 80); gr.addColorStop(0, '#d8c8ff'); gr.addColorStop(1, '#4a3a8a');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy + 10, 58, 0, 7); ctx.fill();
+    who.forEach((k, i) => { const s = GP.sprite(GP.RIVALS[k].sprite, 2); const x = cx - 24 + i * 48, y = cy + 40 + Math.sin(t * 2 + i) * 2; ctx.globalAlpha = 0.85 + 0.15 * Math.sin(t * 9 + i); ctx.drawImage(s, x - s.width / 2, y - s.height); ctx.globalAlpha = 1; });
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.arc(cx - 28, cy - 22, 14, 0, 7); ctx.fill();
+    const active = who.find((k) => g.agenda.some((a) => a.by === k));
+    if (active) this.bubble(cx, cy - 70, Math.floor(t / 3) % 2 ? '...canst thou hear me?' : 'Thou froze. Thou froze again.');
+  };
 
   GP.Renderer = Renderer;
 })(typeof window !== 'undefined' ? window : globalThis);

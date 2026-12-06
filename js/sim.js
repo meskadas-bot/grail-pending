@@ -242,6 +242,8 @@
     convene() { this.say('You convene all your committees.', 'story'); for (const c of this.yours()) { const d = GP.COMMITTEES[c.key]; if (d.end) d.end(this, c); } }
     extraCR(src) { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${src} adds to the agenda: ${GP.CHANGES[k].title}.`, 'bad'); } }
     spawnScheduled(t) { const k = (GP.RIVAL_SCHEDULE[this.act] || {})[t]; if (k && !this.committees.some((c) => c.key === k)) this.addCommittee(k); }
+    season() { return GP.SEASONS[this.turn % 4]; }
+    room() { return (this.act === 3 && GP.ROOMS[this.meeting]) || GP.ROOMS[1]; }
     costOf(c) { const d = GP.CARDS[c.key]; if (d.cost == null) return null; return this.has('steering') && !this.tf.played ? 0 : Math.max(0, d.cost - (c.up ? 1 : 0)); }
     // cards that can be sharpened (cost 1 less): playable, cost 1+, not already sharp
     sharpenable() { return this.deck.filter((c) => { const d = GP.CARDS[c.key]; return !c.up && d.cost >= 1 && d.kind !== 'curse' && d.kind !== 'choice'; }); }
@@ -550,6 +552,8 @@
       for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { const n = this.addCard(o, true); if (c.up) n.up = true; translated.push(o); } }
       for (const k of GP.STARTER.office) this.addCard(k, true);
       if (ch === 'hide') this.addCard('original', true);
+      // the reward for reaching the office: a way to cheat the online meetings
+      this.addCard('hack', true);
       // committees: the King absorbs the village's rivals; yours become office bodies
       const kept = [];
       for (const c of this.yours()) { const to = GP.COMMITTEES[c.key].office || c.key; if (!kept.includes(to)) kept.push(to); }
@@ -563,13 +567,14 @@
       const list = Object.entries(counts).map(([k, n]) => `${GP.CARDS[k].name}${n > 1 ? ' ×' + n : ''}`).join(', ');
       this.next = 'turn';
       this.push({ type: 'story', id: 'office', title: 'The Royal Grail Initiative',
-        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling.` });
+        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling, in a different room each time. Some are held online, on the Royal Scrying Call.\n\nA reward for making it this far: a cousin in the Royal Ravenry slips you a card, Hack the Scrying Call. It only works in online meetings.` });
     }
 
     // ---------- office ----------
     openMeeting() {
       this.meeting++;
       this.agenda = [];
+      if (GP.ROOMS[this.meeting]) this.say(`Meeting ${this.meeting}: ${GP.ROOMS[this.meeting].name}. ${GP.ROOMS[this.meeting].sub}`, 'story');
       for (const d of this.deferred) {
         this.agenda.push({ id: this.nextId++, key: d.key, sev: d.sev + (this.has('wgwg') ? 0 : 1), by: GP.CHANGES[d.key].by, title: 'Working Group Report: ' + GP.CHANGES[d.key].title, back: true });
       }

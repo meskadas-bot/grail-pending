@@ -108,9 +108,22 @@
       req: all(needCR, favour(3)), play: (g, cr) => { g.favour -= 3; g.credit = Math.min(100, g.credit + 5); g.resolveCR(cr, 'refused', true); } },
     order: { kind: 'office', tier: 'common', name: 'Point of Order', cost: 0, icon: '🔔', target: true, text: 'Defer a change request. It comes back the same size.', flavour: 'Nobody knows the rules well enough to argue.',
       req: needCR, play: (g, cr) => { g.resolveCR(cr, 'deferred'); const d = g.deferred[g.deferred.length - 1]; if (d) d.sev -= g.has('wgwg') ? 0 : 1; } },
+    hack: { kind: 'office', tier: 'special', name: 'Hack the Scrying Call', cost: 1, icon: '🔮', text: 'Scrying-mirror meetings only. Make yourself Host: every rival committee is muted (-5 quorum), +3 favour, +6 credit, and the first agenda item drops off the call (deferred, same size).', flavour: 'The password was "grail123". It is always "grail123".',
+      req: (g) => (g.room().online ? null : 'Only works in a scrying-mirror meeting. Here you would just be shouting at a crystal ball.'),
+      play: (g) => { g.say('You make yourself Host. The rivals are muted mid-sentence.', 'good'); g.float('YOU ARE NOW THE HOST', 'table', '#9be07a'); for (const r of g.rivals()) g.hitCommittee(r, 5); g.favour += 3; g.credit = Math.min(100, g.credit + 6); const cr = g.agenda[0]; if (cr) { g.resolveCR(cr, 'deferred'); const d = g.deferred[g.deferred.length - 1]; if (d) d.sev -= g.has('wgwg') ? 0 : 1; } } },
     original: { kind: 'office', tier: 'special', name: 'Unroll the Original Sketch', cost: 1, icon: '📜', text: 'Undo the most recent change to the Grail. Exhaust.', flavour: 'It still smells of turnip.', exhaust: true,
       req: (g) => (g.muts.length ? null : 'Nothing to undo yet.'), play: (g) => g.undoMutation() },
   };
+
+  // The office meets in a different room each time. Some meetings are online, on the Royal Scrying Call.
+  GP.ROOMS = {
+    1: { key: 'hall', name: 'The Great Hall', online: false, sub: 'In person. Everyone brought a quill. Nobody brought an agenda.' },
+    2: { key: 'scry', name: 'The Royal Scrying Call', online: true, sub: 'Online, by scrying mirror. "Canst everyone see my scroll?"' },
+    3: { key: 'openplan', name: 'Open-Plan Scriptorium', online: false, sub: 'In person. Hot-desking: someone has taken your stool.' },
+    4: { key: 'hybrid', name: 'Hybrid Moot', online: true, sub: 'Half the council is in a crystal ball. The other half talks over them.' },
+    5: { key: 'garden', name: 'Away-Day in the Castle Garden', online: false, sub: 'In person. Trust falls, flipcharts, and mead.' },
+  };
+  GP.SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
   GP.STARTER = {
     village: ['forage', 'forage', 'forage', 'chop', 'chop', 'rant', 'rant', 'dream'],
@@ -198,7 +211,7 @@
   const COMBAT = {
     forage: [0, 2], chop: [3, 0], rant: [4, 0], dream: [0, 4], sermon: [7, 0], sketch: [2, 2], windfall: [0, 3], buildHut: [0, 5],
     buildField: [0, 3], hammer: [4, 0], masterwork: [9, 0], market: [2, 0], firewood: [3, 0], feast: [0, 6], craftsman: [3, 0], elder: [0, 2],
-    midnight: [5, 5], crowd: [5, 0], pilgrimage: [0, 4], alchemy: [0, 5], order: [0, 3], bet: [6, 0], moonshine: [0, 3], borrow: [0, 2], burn: [5, 0], confess: [0, 6],
+    midnight: [5, 5], hack: [6, 0], crowd: [5, 0], pilgrimage: [0, 4], alchemy: [0, 5], order: [0, 3], bet: [6, 0], moonshine: [0, 3], borrow: [0, 2], burn: [5, 0], confess: [0, 6],
     object: [5, 0], nod: [0, 4], group: [0, 3], worklate: [3, 0], lunch: [0, 5], precedent: [8, 0], takecredit: [6, 0], footnote: [2, 0],
     flatter: [0, 6], clerk: [2, 0], minutes: [6, 0], original: [10, 0], leak: [5, 0], feastleak: [0, 4], overpromise: [4, 0], underthecart: [6, 0], shred: [0, 3],
   };
