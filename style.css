@@ -439,3 +439,28 @@ html.touch .pslot.r-rare .pback { box-shadow: inset 0 0 0 4px #3a0808, 0 0 30px 
 .cr .sev { font-size: 16px; margin-top: 3px; }
 .agenda-h { margin-bottom: 2px; }
 .dialog.picks .pickrow.small .gcard .heir { font-size: 14px; }
+/* v0.11: getting hurt is loud */
+.chip.resolve.hit { animation: heart-hit .6s; }
+@keyframes heart-hit { 0%, 100% { transform: none; } 20% { transform: translateX(-6px) scale(1.25); background: #c0302b; } 40% { transform: translateX(6px) scale(1.2); } 60% { transform: translateX(-4px); } }
+.hurtpop { position: absolute; left: 60px; top: 64px; z-index: 40; pointer-events: none; font-family: var(--sc); font-weight: 800; font-size: 44px; color: #ff5a4a; text-shadow: 0 3px 0 #2a0505, 0 0 12px #000; animation: hurtpop 1.6s ease-out forwards; }
+@keyframes hurtpop { 0% { opacity: 0; transform: scale(.4); } 15% { opacity: 1; transform: scale(1.3); } 30% { transform: scale(1); } 100% { opacity: 0; transform: translateY(40px); } }
+.pslot.skip .pfront .gcard { filter: grayscale(1) brightness(.7); }
+.pslot.skip .pfront::after { content: 'Left out'; position: absolute; top: 44%; left: 10px; right: 10px; text-align: center; font-family: var(--blackletter); font-size: 34px; color: var(--seal-2); border: 3px double var(--seal-2); background: rgba(251,240,214,.9); transform: rotate(-12deg); }
+.packhint { text-align: center; font-weight: 700; color: var(--blue); }
+
+/* v0.11: a buttery hand. Cards are positioned by transform only and glide between spots. */
+:root { --ease: cubic-bezier(.2,.7,.2,1); }
+#hand .gcard { left: 0; bottom: 0; transform: translate(var(--x, 0px), var(--y, 0px)) rotate(var(--r, 0deg)); transition: transform .5s var(--ease), opacity .4s var(--ease), filter .2s; will-change: transform, opacity; animation: none; }
+#hand .gcard.enter { opacity: 0; transform: translate(-190px, 60px) rotate(-14deg) scale(.92); transition: none; }
+#hand .gcard.leave { opacity: 0; transform: translate(var(--x, 0px), calc(var(--y, 0px) - 44px)) rotate(var(--r, 0deg)) scale(.94); pointer-events: none; transition: transform .38s var(--ease), opacity .3s var(--ease); }
+#hand .gcard.armed { bottom: 0; transform: translate(var(--x, 0px), calc(var(--y, 0px) - 56px)) rotate(0deg) !important; }
+@media (hover: hover) { #hand .gcard:not(.enter):not(.leave):hover { transform: translate(var(--x, 0px), calc(var(--y, 0px) - 10px)) rotate(0deg) scale(1.14) !important; transition: transform .26s var(--ease), filter .2s; z-index: 50 !important; } }
+#hand .gcard.focus { transform: translate(var(--x, 0px), calc(var(--y, 0px) - 36px)) rotate(0deg) scale(1.72) !important; }
+#hand .gcard.lifted { opacity: .25; }
+
+/* v0.11: candles bought with grain are wheat-gold */
+.candle.fed { background: linear-gradient(90deg, #c9a040, #ffe08a 40%, #b98a2a); }
+.el .fedl { color: #ffe08a; font-size: 16px; }
+.chip.fed b { color: #ffe08a; }
+.candles.many { gap: 3px; padding-left: 2px; }
+.candles.many .candle { width: 16px; }

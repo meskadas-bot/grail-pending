@@ -180,7 +180,7 @@
 
     visionAlpha() {
       const g = this.g;
-      if (g.act === 1) return Math.min(0.75, 0.12 + 0.13 * g.vision);
+      if (g.act === 1) return Math.min(0.75, 0.12 + 0.15 * g.followers.length);
       return Math.min(0.95, 0.45 + 0.06 * g.progress);
     }
 
@@ -286,7 +286,7 @@
       ctx.fillStyle = glow; ctx.fillRect(fx - 120, fy - 120, 240, 240);
       // mud sketches, one per vision point
       ctx.strokeStyle = 'rgba(30,20,10,.6)'; ctx.lineWidth = 2;
-      for (let i = 0; i < Math.min(8, g.vision); i++) { const x = 480 + (i % 4) * 46, y = 345 + Math.floor(i / 4) * 24; ctx.strokeRect(x, y, 14, 8); ctx.beginPath(); ctx.moveTo(x + 7, y + 8); ctx.lineTo(x + 7, y + 14); ctx.moveTo(x + 2, y + 14); ctx.lineTo(x + 12, y + 14); ctx.stroke(); }
+      for (let i = 0; i < Math.min(8, g.followers.length * 2); i++) { const x = 480 + (i % 4) * 46, y = 345 + Math.floor(i / 4) * 24; ctx.strokeRect(x, y, 14, 8); ctx.beginPath(); ctx.moveTo(x + 7, y + 8); ctx.lineTo(x + 7, y + 14); ctx.moveTo(x + 2, y + 14); ctx.lineTo(x + 12, y + 14); ctx.stroke(); }
       // the village that threw you out, far away on the left
       ctx.fillStyle = 'rgba(20,16,24,.6)'; for (let i = 0; i < 3; i++) ctx.fillRect(16 + i * 26, 222 - (i % 2) * 6, 18, 14);
     }
