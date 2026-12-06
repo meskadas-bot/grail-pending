@@ -242,7 +242,21 @@
     convene() { this.say('You convene all your committees.', 'story'); for (const c of this.yours()) { const d = GP.COMMITTEES[c.key]; if (d.end) d.end(this, c); } }
     extraCR(src) { const k = this.pickChange(); if (k) { this.agenda.push(this.makeCR(k)); this.say(`${src} adds to the agenda: ${GP.CHANGES[k].title}.`, 'bad'); } }
     spawnScheduled(t) { const k = (GP.RIVAL_SCHEDULE[this.act] || {})[t]; if (k && !this.committees.some((c) => c.key === k)) this.addCommittee(k); }
-    costOf(c) { const d = GP.CARDS[c.key]; if (d.cost == null) return null; return this.has('steering') && !this.tf.played ? 0 : d.cost; }
+    costOf(c) { const d = GP.CARDS[c.key]; if (d.cost == null) return null; return this.has('steering') && !this.tf.played ? 0 : Math.max(0, d.cost - (c.up ? 1 : 0)); }
+    // cards that can be sharpened (cost 1 less): playable, cost 1+, not already sharp
+    sharpenable() { return this.deck.filter((c) => { const d = GP.CARDS[c.key]; return !c.up && d.cost >= 1 && d.kind !== 'curse' && d.kind !== 'choice'; }); }
+    askSharpen(text) {
+      const opts = this.sharpenable().map((c) => c.id);
+      if (!opts.length) return;
+      this.queue.unshift({ type: 'sharpen', title: 'Sharpen a Card', text, options: opts });
+      this.advance();
+    }
+    sharpen(id) {
+      const c = this.deck.find((x) => x.id === id);
+      if (!c) return;
+      c.up = true;
+      this.say(`Sharpened: ${GP.CARDS[c.key].name}+ now costs 1 less.`, 'good');
+    }
     targetById(id) { if (id == null) return null; return this.agenda.find((x) => x.id === id) || this.committees.find((x) => x.id === id) || null; }
 
     drawCards(n) {
@@ -299,6 +313,7 @@
       const d = GP.CARDS[c.key];
       this.energy -= this.costOf(c);
       this.tf.played = true;
+      this.tf.count = (this.tf.count || 0) + 1;
       this.hand = this.hand.filter((x) => x !== c);
       if (d.exhaust) { this.exhausted.push(c); this.deck = this.deck.filter((x) => x !== c); } else this.discard.push(c);
       this.stats.cardsPlayed++;
@@ -338,6 +353,7 @@
       this.hand = [];
       this.stats.bosses = (this.stats.bosses || 0) + 1;
       this.say(`You beat ${GP.BOSSES[key].name}.`, 'good');
+      if (key !== 'chancellor' && this.sharpenable().length) this.push({ type: 'sharpen', title: 'Victory Sharpens the Mind', text: 'Pick a card. It costs 1 less from now on.', options: this.sharpenable().map((c) => c.id) });
       this.fx.push({ type: 'bosswin', key });
       if (key === 'elder') {
         this.heal(8);
@@ -452,9 +468,13 @@
     }
 
     offerReward() {
-      const pool = GP.REWARD_POOL[this.act].slice();
+      const pool = [...new Set(GP.REWARD_POOL[this.act])];
+      const rares = pool.filter((k) => GP.CARDS[k].tier === 'rare'), rest = pool.filter((k) => GP.CARDS[k].tier !== 'rare');
+      const take = (arr) => arr.splice(Math.floor(this.rng() * arr.length), 1)[0];
       const opts = [];
-      while (opts.length < 3 && pool.length) opts.push(pool.splice(Math.floor(this.rng() * pool.length), 1)[0]);
+      if (rares.length && this.rng() < 0.65) opts.push(take(rares));
+      while (opts.length < 3 && rest.length) opts.push(take(rest));
+      while (opts.length < 3 && rares.length) opts.push(take(rares));
       this.push({ type: 'reward', options: opts, title: this.act === 3 ? 'Career Development' : 'A New Idea', text: 'Add one card to your deck, or skip.' });
     }
 
@@ -464,9 +484,10 @@
       if (!p) return;
       if (p.type === 'event' && i >= 0 && this.eventBlocked(p.key, i)) return this.eventBlocked(p.key, i);
       this.pending = null;
-      if (p.type === 'reward') { if (i >= 0 && p.options[i]) this.addCard(p.options[i]); }
+      if (p.type === 'reward') { if (i === -2) { this.askSharpen('Pick a card. It costs 1 less from now on.'); return; } if (i >= 0 && p.options[i]) this.addCard(p.options[i]); }
       else if (p.type === 'event') { const e = GP.EVENTS.find((x) => x.key === p.key); const o = e.options[i]; this.say(`${e.title}: ${o.label}.`, 'story'); o.go(this); }
       else if (p.type === 'remove') { if (i >= 0) this.removeCard(i); }
+      else if (p.type === 'sharpen') { if (i >= 0) this.sharpen(i); }
       else if (p.type === 'seizure') { this.choice = p.options[i]; this.enterOffice(); }
       else if (p.type === 'story') {
         if (p.id === 'village') this.enterVillage();
@@ -526,7 +547,7 @@
       const village = this.deck.slice();
       this.deck = []; this.drawPile = []; this.discard = []; this.hand = []; this.exhausted = [];
       const translated = [];
-      for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { this.addCard(o, true); translated.push(o); } }
+      for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { const n = this.addCard(o, true); if (c.up) n.up = true; translated.push(o); } }
       for (const k of GP.STARTER.office) this.addCard(k, true);
       if (ch === 'hide') this.addCard('original', true);
       // committees: the King absorbs the village's rivals; yours become office bodies
