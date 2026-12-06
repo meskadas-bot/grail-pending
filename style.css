@@ -173,6 +173,23 @@ ul.changes .sev { color: var(--seal-2); font-weight: 700; }
 .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; justify-content: center; }
 .pickrow { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin: 14px 0; }
 .pickrow.small .gcard { width: 130px; height: 188px; }
+/* Card picks (rewards, events, seizure, removal): big readable cards, zoomed with the screen. */
+.dialog.picks { max-width: 1240px; width: fit-content; zoom: var(--mz, 1); max-height: calc(94vh / var(--mz, 1)); }
+.dialog.picks .pickrow { gap: 22px; }
+.dialog.picks .pickrow .gcard { width: 230px; height: 330px; padding: 12px 13px; }
+.dialog.picks .pickrow.small .gcard { width: 190px; height: 272px; }
+.dialog.picks .gcard .cost { width: 42px; height: 42px; font-size: 24px; top: -14px; left: -14px; }
+.dialog.picks .gcard .art { height: 86px; }
+.dialog.picks .gcard .art span { font-size: 50px; }
+.dialog.picks .gcard .name { font-size: 21px; margin: 9px 0 6px; }
+.dialog.picks .gcard .text { font-size: 17px; line-height: 1.22; }
+.dialog.picks .gcard .tgt { font-size: 14px; margin-top: 4px; }
+.dialog.picks .gcard .combat { font-size: 16px; }
+.dialog.picks .gcard .flav { font-size: 14px; line-height: 1.2; }
+.dialog.picks .gcard .heir { font-size: 13.5px; }
+.dialog.picks .gcard .stamp { font-size: 38px; }
+.dialog.picks .pickrow.small .gcard .text { font-size: 15px; }
+.dialog.picks .pickrow.small .gcard .art { height: 70px; }
 .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .choice { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 8px 14px; font-family: var(--body); font-weight: 400; }
 .choice b { font-family: var(--sc); font-weight: 800; font-size: 19px; color: var(--seal); }
@@ -214,3 +231,7 @@ ul.endings li.got { border-color: var(--seal); color: var(--seal); background: r
 #peek b { display: block; font-family: var(--sc); font-weight: 800; font-size: 17px; color: var(--seal); margin-bottom: 2px; }
 #peek i { display: block; margin-top: 4px; color: var(--blue); font-size: 13px; }
 #drawer .log, #log { touch-action: pan-y; overscroll-behavior: contain; }
+.gcard .name .up { color: var(--good); margin-left: 2px; }
+#music { position: absolute; right: 64px; bottom: 176px; width: 46px; height: 46px; border-radius: 50%; z-index: 6; padding: 0; font-size: 22px; line-height: 1; }
+#music.off { filter: grayscale(1) brightness(.75); }
+#music.off::after { content: ''; position: absolute; left: 8px; right: 8px; top: 50%; height: 3px; background: var(--seal); transform: rotate(-40deg); }

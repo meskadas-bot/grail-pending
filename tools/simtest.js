@@ -7,7 +7,7 @@ for (const f of ['data.js', 'sim.js']) vm.runInThisContext(fs.readFileSync(path.
 const GP = globalThis.GP;
 
 const VILLAGE_PRIO = ['debt', 'ch_council', 'ch_mill', 'ch_debate', 'ch_dreamers', 'ch_steering', 'buildWorkshop', 'masterwork', 'craftsman', 'hammer', 'midnight', 'sermon', 'feast', 'buildField', 'buildHut', 'elder', 'sketch', 'windfall', 'rant', 'dream', 'market', 'firewood', 'forage', 'chop'];
-const REWARD_PRIO = { 1: ['ch_dreamers', 'ch_debate', 'poach', 'midnight', 'sermon', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['ch_council', 'ch_mill', 'ch_debate', 'ch_steering', 'coopt', 'rally', 'craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'buildHut', 'firewood', 'sermon', 'midnight'], 3: ['ch_sayno', 'ch_ethics', 'ch_pr', 'vote', 'coopt', 'ch_tea', 'precedent', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'object', 'lunch', 'memo'] };
+const REWARD_PRIO = { 1: ['ch_dreamers', 'ch_debate', 'poach', 'midnight', 'alchemy', 'sermon', 'crowd', 'sketch', 'windfall', 'buildHut', 'rant', 'forage', 'chop'], 2: ['ch_council', 'ch_mill', 'ch_debate', 'ch_steering', 'coopt', 'rally', 'craftsman', 'masterwork', 'buildField', 'feast', 'hammer', 'market', 'elder', 'pilgrimage', 'buildHut', 'firewood', 'sermon', 'crowd', 'midnight', 'alchemy'], 3: ['ch_sayno', 'ch_ethics', 'ch_pr', 'vote', 'coopt', 'ch_tea', 'precedent', 'order', 'alchemy', 'takecredit', 'minutes', 'clerk', 'footnote', 'flatter', 'crowd', 'object', 'lunch', 'memo'] };
 
 function attackRivals(g) {
   for (let i = 0; i < 6; i++) {
@@ -75,8 +75,9 @@ function run(seed, strat, verbose) {
   const actTurns = { 1: 0, 2: 0, 3: 0 };
   while (g.state === 'playing' && steps++ < 400) {
     if (g.pending) {
-      if (g.pending.type === 'reward') { const pr = REWARD_PRIO[g.act]; const i = g.pending.options.map((k) => pr.indexOf(k)).reduce((best, v, j, a) => (v >= 0 && (best < 0 || v < a[best]) ? j : best), -1); g.choose(i); }
+      if (g.pending.type === 'reward') { const pr = REWARD_PRIO[g.act]; const i = g.pending.options.map((k) => pr.indexOf(k)).reduce((best, v, j, a) => (v >= 0 && (best < 0 || v < a[best]) ? j : best), -1); g.choose(i < 0 && g.sharpenable().length ? -2 : i); }
       else if (g.pending.type === 'event') { const opts = g.pending.options.filter((i) => !g.eventBlocked(g.pending.key, i)); g.choose(opts[Math.floor(g.rng() * opts.length)]); }
+      else if (g.pending.type === 'sharpen') { const ids = g.pending.options; const c = g.deck.find((x) => ids.includes(x.id) && GP.CARDS[x.key].cost >= 2) || g.deck.find((x) => ids.includes(x.id) && /^ch_|object|rant|sermon/.test(x.key)) || g.deck.find((x) => ids.includes(x.id)); g.choose(c ? c.id : -1); }
       else if (g.pending.type === 'remove') { const c = g.deck.find((x) => GP.CARDS[x.key].kind === 'curse') || g.deck.find((x) => x.key === 'forage' || x.key === 'lunch') || g.deck[0]; g.choose(c ? c.id : -1); }
       else if (g.pending.type === 'seizure') g.choose(strat === 'refuseAll' ? 2 : strat === 'acceptAll' ? 0 : 1);
       else g.choose(0);

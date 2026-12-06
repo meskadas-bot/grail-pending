@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.6**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
+This is **prototype v0.7**: the whole story as a roguelike deckbuilder with a committee table (about 25 minutes). The art is procedural pixel art painted in code.
 
 ## Play
 
@@ -37,7 +37,7 @@ Every decision is a card. You draw 5 a turn and spend energy to play them; the s
 - **Events.** Random events between seasons and between meetings, each a choice: a wandering monk, rats, the Goose Uprising, a relic seller, a hedge witch, a royal audit, a vacancy. Some let you remove cards from your deck.
 - **Endings.** The True Grail (little drift, you keep the credit), The Stolen Grail (little drift, the King keeps it), The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...) The Shed (refuse so much that the King cancels the project), or The Dream Fades (run out of resolve).
 
-Controls (desktop): click a card to play it (or drag it into the scene). Drag cards onto agenda items or rival committees to target them. Keys: 1 to 9 play a card, E ends the turn, C opens the Grail and chronicle drawer, Esc cancels.
+Controls (desktop): click a card to play it (or drag it into the scene). Drag cards onto agenda items or rival committees to target them. Keys: 1 to 9 play a card, E ends the turn, C opens the Grail and chronicle drawer, M mutes the music, Esc cancels.
 
 ## Code
 
@@ -50,6 +50,7 @@ Controls (desktop): click a card to play it (or drag it into the scene). Drag ca
 | `js/render.js` | The animated scene (hut, village, office) and `GP.drawGrail`, which draws the Grail from its change list |
 | `js/ui.js` | HUD, hand, agenda, Grail panel, chronicle, modals, sounds |
 | `js/main.js` | Boot and animation loop |
+| `js/music.js` | Original loops per act (exile waltz, village jig, office minuet, boss march), synthesised live with Web Audio in an old General MIDI style |
 | `js/mobile.js` | Phones: fullscreen and landscape lock on first touch, the "turn sideways" notice, service worker registration |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installable web app: offline cache (network first, so new versions show straight away), fullscreen landscape launch, home-screen icons |
 | `tools/simtest.js` | Headless balance check: a bot plays many sagas with several office strategies (`node tools/simtest.js 200`) |
