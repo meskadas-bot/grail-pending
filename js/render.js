@@ -58,7 +58,7 @@
 
   const ANCHOR = {
     forest: [830, 270], road: [70, 300], sky: [480, 120], vision: [480, 120], center: [480, 250],
-    boss: [760, 230], village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 270], throne: [870, 230], hut: [250, 270],
+    boss: [760, 230], village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 170], throne: [870, 230], hut: [250, 270],
   };
 
   class Renderer {
@@ -95,7 +95,7 @@
     consumeFx() {
       const g = this.g;
       for (const e of g.fx.splice(0)) {
-        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; const n = this.floats.filter((f) => f.at === e.at && f.t < 1).length; this.floats.push({ at: e.at, text: e.text, x: x + this.rand(-14, 14), y: y + n * 18, t: -n * 0.25, color: e.color || '#fff' }); }
+        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; const n = this.floats.filter((f) => f.at === e.at && f.t < 1).length; this.floats.push({ at: e.at, text: e.text, x: x + this.rand(-14, 14), y: y - n * 22, t: -n * 0.25, color: e.color || '#fff' }); }
         else if (e.type === 'join') { const a = this.actor(e.id, 'peasant', true); a.tx = this.rand(160, 500); a.ty = this.rand(290, 370); a.wait = 0; }
         else if (e.type === 'leave') { const a = this.actors.get(e.id); if (a) { a.leaving = true; a.tx = -40; a.ty = 320; a.wait = 0; } }
         else if (e.type === 'build') this.pop[e.key] = 1;
@@ -528,9 +528,9 @@
       ctx.strokeStyle = active && !frozen ? '#ffe27a' : '#5a3a20'; ctx.lineWidth = active && !frozen ? 3 : 2; ctx.strokeRect(x + 1, y + 1, tw - 2, th - 2);
       // name tag with a mic mark
       const muted = k === 'flanders' || k === 'you' || (k === 'quill' && !active);
-      ctx.fillStyle = 'rgba(20,12,6,.7)'; ctx.fillRect(x + 4, y + th - 18, Math.min(tw - 8, 20 + name.length * 6), 14);
+      ctx.fillStyle = 'rgba(20,12,6,.7)'; ctx.fillRect(x + 4, y + th - 20, Math.min(tw - 8, 22 + name.length * 7), 17);
       this.micIcon(x + 12, y + th - 11, muted);
-      ctx.fillStyle = '#fbe9c4'; ctx.textAlign = 'left'; ctx.font = 'bold 10px Alegreya, Georgia, serif'; ctx.fillText(name, x + 20, y + th - 7);
+      ctx.fillStyle = '#fbe9c4'; ctx.textAlign = 'left'; ctx.font = 'bold 12px Alegreya, Georgia, serif'; ctx.fillText(name, x + 20, y + th - 6);
       if (k === 'pettifog') { ctx.fillStyle = '#f2c230'; ctx.fillRect(x + tw - 22, y + th - 24, 16, 18); ctx.fillStyle = '#3a2208'; for (let f = 0; f < 4; f++) ctx.fillRect(x + tw - 20 + f * 3, y + th - 30, 2, 7); ctx.fillRect(x + tw - 20, y + th - 22, 11, 9); } // hand raised. Again.
       if (active && !frozen && !camOff) { const lines = { king: 'Canst thou all see my scroll?', pettifog: 'Point of order!', quill: 'Thou art on mute.', render: 'Sorry, go thou ahead.', you: 'Er...' }; this.bubble(x + tw / 2, y + 16, lines[k] || 'One small change...'); }
     });
