@@ -159,7 +159,7 @@
   };
 
   // How many items each meeting puts on the agenda.
-  GP.AGENDA_SIZE = [1, 1, 2, 2, 2];
+  GP.AGENDA_SIZE = [1, 1, 1, 1, 1]; // one new change request per meeting: fewer, bigger decisions
 
   GP.ENDINGS = {
     true: { title: 'The True Grail', text: 'It is exactly what you dreamed: gold, jewels, light. And the chronicles get your name right, which is the real miracle.' },
@@ -363,8 +363,8 @@
       end: per(3, (g) => g.addCurse('gossip', 'The Gossip Circle has been talking.')) },
     oldelders: { side: 'rival', hp: 14, name: 'Old Village Elders', icon: '👴', text: 'Every 3rd turn: adds Doubt to your deck.', flavour: 'They have seen many madmen. You are their favourite.', takeover: 'dreamers',
       end: per(3, (g) => g.addCurse('doubt', 'The Old Elders sigh at you.')) },
-    riskboard: { side: 'rival', hp: 16, name: "Pettifog's Risk Board", icon: '⚠️', text: 'Each meeting: raises an extra change request.', flavour: 'Everything is a risk. Especially you.', takeover: 'sayno',
-      meeting: (g) => g.extraCR('Risk Board') },
+    riskboard: { side: 'rival', hp: 16, name: "Pettifog's Risk Board", icon: '⚠️', text: 'Each meeting: every agenda item grows by 1 drift.', flavour: 'Everything is a risk. Especially you.', takeover: 'sayno',
+      meeting: (g) => { for (const cr of g.agenda) cr.sev++; if (g.agenda.length) g.say('The Risk Board assesses the agenda. Everything on it got riskier.', 'bad'); } },
     audit: { side: 'rival', hp: 14, name: 'The Audit Office', icon: '🔍', text: 'Every 2nd turn: adds Paperwork to your deck.', flavour: 'It audits the audits.', takeover: 'ethics',
       end: per(2, (g) => g.addCurse('paperwork', 'The Audit Office requests a form.')) },
     brand: { side: 'rival', hp: 12, name: 'Brand Council', icon: '🛡️', text: 'Each turn: -4 credit.', flavour: 'It owns the colour red.', takeover: 'pr',

@@ -175,6 +175,8 @@
       $('endturn').addEventListener('click', () => this.endTurn());
       $('drawerclose').addEventListener('click', () => this.toggleDrawer(false));
       $('music').addEventListener('click', () => this.toggleMusic());
+      $('drawpile').addEventListener('click', () => this.showPile('draw'));
+      $('discardpile').addEventListener('click', () => this.showPile('discard'));
       this.showMusic();
     }
     markTargets(id) {
@@ -191,6 +193,17 @@
       box.hidden = false;
       clearTimeout(this.peekT);
       this.peekT = setTimeout(() => (box.hidden = true), 5000);
+    }
+    // look through a pile: the draw pile is shown sorted, so its order stays a secret
+    showPile(which) {
+      if (this.modalOpen) return;
+      const g = this.g;
+      const cards = (which === 'draw' ? g.drawPile.slice().sort((a, b) => GP.CARDS[a.key].name.localeCompare(GP.CARDS[b.key].name)) : g.discard.slice().reverse());
+      const title = which === 'draw' ? 'Your Draw Pile' : 'Spent Cards';
+      const note = which === 'draw' ? 'Shown in no particular order. Shuffling is a sacred mystery.' : 'These come back when the draw pile runs out.';
+      this.showModal(`<h2>${title}</h2><p>${note}</p><div class="pickrow small">${cards.map((c) => this.cardHTML(c.key, { noOffice: true, up: c.up })).join('') || '<p><i>Nothing here.</i></p>'}</div><div class="btns"><button class="primary" id="ok">Close</button></div>`, (m) => {
+        m.querySelector('#ok').onclick = () => this.closeModal();
+      });
     }
     toggleMusic() { if (GP.Music) GP.Music.toggle(); this.showMusic(); }
     showMusic() { const b = $('music'); const off = !GP.Music || GP.Music.muted; b.classList.toggle('off', off); b.title = off ? 'Music off (M)' : 'Music on (M)'; b.setAttribute('aria-pressed', String(!off)); }
@@ -282,14 +295,16 @@
       const plaque = (c) => {
         const d = GP.COMMITTEES[c.key];
         const hp = c.side === 'rival' ? `<i class="q"><i style="width:${Math.max(0, c.hp) / c.maxHp * 100}%"></i></i><span class="qn">quorum ${Math.max(0, c.hp)}</span>` : '';
-        return `<div class="cm ${c.side}" data-cm="${c.id}" title="${esc(d.flavour)}"><span class="ci">${d.icon}</span><div class="cb"><b>${esc(d.name)}</b><span>${esc(d.text)}</span>${hp}</div></div>`;
+        this.seenCm = this.seenCm || new Set();
+        const fresh = !this.seenCm.has(c.id); this.seenCm.add(c.id);
+        return `<div class="cm ${c.side}${fresh ? ' fresh' : ''}" data-cm="${c.id}" title="${esc(d.flavour)}"><span class="ci">${d.icon}</span><div class="cb"><b>${esc(d.name)}</b><span>${esc(d.text)}</span>${hp}</div></div>`;
       };
       const mine = g.yours();
       let left = '<div class="th">Your committees</div>' + mine.map(plaque).join('');
       for (let i = mine.length; i < GP.SEATS; i++) left += `<div class="cm empty"><span class="ci">🪑</span><div class="cb"><span>${i === mine.length ? 'Empty seat: play a Charter card' : 'Empty seat'}</span></div></div>`;
       $('yours').innerHTML = left;
       const rv = g.rivals();
-      $('rivals').classList.toggle('compact', rv.length > 3);
+      $('rivals').classList.toggle('compact', rv.length > 2);
       $('rivals').innerHTML = rv.length ? '<div class="th">Rival committees</div>' + rv.map(plaque).join('') : '';
     }
 
@@ -297,7 +312,7 @@
       const g = this.g, el = $('agenda');
       if (g.act !== 3 || !g.agenda.length) { el.hidden = true; return; }
       el.hidden = false;
-      el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Agenda · meeting ${g.meeting} of ${GP.CONFIG.meetings} · ${esc(g.room().name)}${g.room().online ? ' (by scrying mirror)' : ''}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
+      el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Meeting ${g.meeting} of ${GP.CONFIG.meetings} · ${esc(g.room().name.replace(/^The /, ''))}${g.room().online ? ' (online)' : ''}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
         const r = GP.RIVALS[cr.by], ch = GP.CHANGES[cr.key];
         return `<div class="cr" data-cr="${cr.id}"><div class="who">${esc(r.name)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
       }).join('')}</div>`;
@@ -306,12 +321,12 @@
     renderHand() {
       const g = this.g;
       const n = g.hand.length;
-      const spread = Math.min(150, 640 / Math.max(1, n));
+      const spread = Math.min(176, 590 / Math.max(1, n - 1));
       $('hand').innerHTML = g.hand.map((c, i) => {
         const off = i - (n - 1) / 2;
         const d = GP.CARDS[c.key];
         const tgt = d.target === true && g.agenda[0] ? g.agenda[0].id : d.target === 'rival' && g.rivals()[0] ? g.rivals()[0].id : undefined;
-        const style = `left:${360 + off * spread - 75}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 5}px) rotate(${off * 4}deg); z-index:${10 + i}`;
+        const style = `left:${380 + off * spread - 85}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 3}px) rotate(${off * 4}deg); z-index:${10 + i}`;
         return this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt), armed: this.armed === c.id, style, cost: g.costOf(c), up: c.up });
       }).join('');
       if (this.focus != null) {
@@ -319,9 +334,18 @@
         if (f) f.classList.add('focus'); else this.focus = null;
       }
       const max = g.maxEnergy();
-      $('energy').innerHTML = `<div class="orb"><b>${g.energy}</b><span>/${max}</span></div><div class="ol">${g.act === 3 ? 'hours' : 'energy'}</div>`;
+      // energy as candles: lit ones are what you have left this turn
+      const word = g.act === 3 ? 'hours' : 'energy';
+      $('energy').innerHTML = `<div class="candles">${Array.from({ length: max }, (_, i) => `<i class="candle${i < g.energy ? ' lit' : ''}"><b></b></i>`).join('')}</div><div class="el"><b>${g.energy}</b>/${max}<br>${word}</div>`;
+      $('energy').setAttribute('aria-label', `${g.energy} of ${max} ${word} left`);
       const curses = g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length;
-      $('piles').innerHTML = `<span title="Draw pile">📚 ${g.drawPile.length}</span><span title="Discard pile">🗑️ ${g.discard.length}</span>${curses ? `<span class="cursed" title="Curses in your deck">☠ ${curses}</span>` : ''}`;
+      const stack = (n) => Array.from({ length: Math.min(6, Math.ceil(n / 2)) }, (_, i) => `<i style="transform: translate(${-i * 2}px, ${-i * 3}px) rotate(${(i % 2 ? 1 : -1) * i * 0.8}deg)"></i>`).join('');
+      $('drawpile').innerHTML = `${stack(g.drawPile.length)}<span class="pl">Draw</span><span class="coin">${g.drawPile.length}</span>${curses ? `<span class="coin curse" title="Curses in your deck">☠${curses}</span>` : ''}`;
+      $('discardpile').innerHTML = `${stack(g.discard.length)}<span class="pl">Spent</span><span class="coin">${g.discard.length}</span>`;
+      const playable = g.hand.some((c) => !g.canPlay(c.id) || g.needsTarget(c.id) && !g.canPlay(c.id, (g.agenda[0] || g.rivals()[0] || {}).id));
+      $('drawpile').classList.toggle('empty', !g.drawPile.length); $('discardpile').classList.toggle('empty', !g.discard.length);
+      $('emptyhand').hidden = !!g.hand.length || g.state !== 'playing' || !!g.pending;
+      $('endturn').classList.toggle('ready', g.state === 'playing' && !g.pending && (!g.hand.length || !playable || g.energy === 0));
       const btn = $('endturn');
       btn.textContent = g.fight ? 'End turn' : g.act === 3 ? (this.confirmSilent ? 'Close anyway' : 'Close meeting') : 'End season';
       btn.disabled = !!g.pending || g.state !== 'playing';

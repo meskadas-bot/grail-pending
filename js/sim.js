@@ -190,7 +190,6 @@
       this.committees.push(c);
       this.say(d.side === 'you' ? `You charter the ${d.name}. ${d.text}` : `A rival committee forms: the ${d.name}. ${d.text}`, d.side === 'you' ? 'good' : 'bad');
       this.fx.push({ type: 'committee', key, side: d.side });
-      this.float(d.name, 'table', d.side === 'you' ? '#9be07a' : '#ff9b8a');
       return c;
     }
     dissolve(c, how) {
