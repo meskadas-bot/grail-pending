@@ -1,10 +1,10 @@
 // Grail Pending service worker: lets the installed game start offline.
 // Game files: network first (so a new version shows up straight away), cache as the fallback.
 // Google Fonts: cache first, they never change.
-const CACHE = 'grail-pending-v0.9';
+const CACHE = 'grail-pending-v0.10';
 const SHELL = [
-  './', 'index.html', 'style.css?v=0.9', 'manifest.webmanifest',
-  'js/data.js?v=0.9', 'js/sim.js?v=0.9', 'js/sprites.js?v=0.9', 'js/backdrop.js?v=0.9', 'js/render.js?v=0.9', 'js/ui.js?v=0.9', 'js/main.js?v=0.9', 'js/mobile.js?v=0.9', 'js/music.js?v=0.9',
+  './', 'index.html', 'style.css?v=0.10', 'manifest.webmanifest',
+  'js/data.js?v=0.10', 'js/sim.js?v=0.10', 'js/sprites.js?v=0.10', 'js/backdrop.js?v=0.10', 'js/render.js?v=0.10', 'js/ui.js?v=0.10', 'js/main.js?v=0.10', 'js/mobile.js?v=0.10', 'js/sfx.js?v=0.10', 'js/music.js?v=0.10',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

@@ -5,21 +5,6 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ACTS = { 1: 'Act I · The Exile', 2: 'Act II · The Village', 3: 'Act III · The Office' };
 
-  let audio = null;
-  GP.sfx = function (kind) {
-    try {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator(), gn = audio.createGain();
-      const f = { play: 520, bad: 160, good: 780, turn: 330, stamp: 110 }[kind] || 440;
-      o.type = kind === 'stamp' ? 'square' : 'triangle';
-      o.frequency.setValueAtTime(f, audio.currentTime);
-      o.frequency.exponentialRampToValueAtTime(f * (kind === 'bad' ? 0.6 : 1.5), audio.currentTime + 0.12);
-      gn.gain.setValueAtTime(0.06, audio.currentTime);
-      gn.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.18);
-      o.connect(gn); gn.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.2);
-    } catch (e) { /* no sound, no problem */ }
-  };
-
   const W = 1280, H = 720;
 
   class UI {
@@ -79,17 +64,19 @@
     cardHTML(key, opts) {
       opts = opts || {};
       const d = GP.CARDS[key];
-      const office = d.office && this.g.act === 2 && !opts.noOffice && d.office !== key ? `<div class="heir">Heir learns: ${esc(GP.CARDS[d.office].name)}</div>` : '';
+      const office = opts.from ? `<div class="heir">${esc(opts.from)}</div>` : '';
+      const text = (this.g && this.g.act === 3 && d.officeText) || d.text;
+      const foe = this.g && this.g.foe && this.g.foe();
       const tgt = d.target === 'rival' ? '<div class="tgt">→ rival committee</div>' : d.target ? '<div class="tgt">→ agenda item</div>' : '';
       const style = opts.style ? ` style="${opts.style}"` : '';
       return `<div class="gcard t-${d.tier} k-${d.kind}${d.charter ? ' charter' : ''}${opts.disabled ? ' off' : ''}${opts.armed ? ' armed' : ''}${opts.stamp ? ' stamped' : ''}" ${opts.id != null ? `data-id="${opts.id}"` : ''} ${opts.pick != null ? `data-pick="${opts.pick}"` : ''}${style} title="${esc(opts.disabled || '')}">
         ${d.kind !== 'choice' ? `<div class="cost">${d.cost == null ? '✖' : opts.cost != null ? opts.cost : d.cost}</div>` : ''}
         <div class="art"><span>${d.icon}</span></div>
         <div class="name">${esc(d.name)}${opts.up ? '<b class="up">+</b>' : ''}</div>
-        <div class="text">${esc(d.text)}</div>
+        <div class="text">${esc(text)}</div>
         ${tgt}
-        ${d.hit || d.guard ? `<div class="combat${this.g.fight ? ' live' : ''}">${d.hit ? `<span>⚔${d.hit}</span>` : ''}${d.guard ? `<span>🛡${d.guard}</span>` : ''}</div>` : ''}
-        <div class="flav">${esc(d.flavour)}</div>
+        ${d.hit || d.guard ? `<div class="combat${foe && opts.id != null ? ' live' : ''}" ${opts.id != null ? 'data-fight="1"' : ''}>${foe && opts.id != null ? '<em>Fight</em>' : ''}${d.hit ? `<span>⚔${d.hit}</span>` : ''}${d.guard ? `<span>🛡${d.guard}</span>` : ''}</div>` : ''}
+        ${opts.id == null ? `<div class="flav">${esc(d.flavour)}</div>` : ''}
         ${office}
         ${opts.stamp ? `<div class="stamp">${esc(opts.stamp)}</div>` : ''}
       </div>`;
@@ -101,14 +88,14 @@
       const dropTarget = (x, y) => {
         const over = document.elementFromPoint(x, y);
         if (!over) return {};
-        return { cr: over.closest('.cr'), cm: over.closest('.cm.rival'), stage: over.closest('#game') && !over.closest('#hand, #drawer') };
+        return { cr: over.closest('.cr'), cm: over.closest('.cm.rival'), foe: over.closest('#foe'), nem: over.closest('.nemesis'), stage: over.closest('#game') && !over.closest('#hand, #drawer') };
       };
       // where a dragged card points: under the cursor, or at the lifted card's centre on touch
       const aim = (e, d) => e.clientY - (d.touch ? 143 * this.scale : 0);
       hand.addEventListener('pointerdown', (e) => {
         const el = e.target.closest('.gcard');
         if (!el || this.modalOpen) return;
-        drag = { id: +el.dataset.id, el, x: e.clientX, y: e.clientY, moving: false, ghost: null, touch: e.pointerType !== 'mouse' };
+        drag = { id: +el.dataset.id, el, x: e.clientX, y: e.clientY, moving: false, ghost: null, touch: e.pointerType !== 'mouse', fightTap: !!(e.target.closest('[data-fight]') && this.g.foe()) };
         el.setPointerCapture(e.pointerId);
       });
       hand.addEventListener('pointermove', (e) => {
@@ -133,6 +120,8 @@
           const t = dropTarget(e.clientX, aim(e, drag));
           if (t.cr) t.cr.classList.add('hover');
           if (t.cm) t.cm.classList.add('hover');
+          if (t.foe) t.foe.classList.add('hover');
+          if (t.nem) t.nem.classList.add('hover');
         }
       });
       const up = (e) => {
@@ -143,13 +132,17 @@
           // touch: first tap zooms the card so it can be read, second tap plays it
           if (d.touch && this.focus !== d.id) return this.setFocus(d.id);
           this.setFocus(null);
+          // the ⚔/🛡 strip at the bottom of a card means: fight with it
+          if (d.fightTap) return this.fightCard(d.id);
           return this.tapCard(d.id);
         }
         d.ghost.remove();
         d.el.classList.remove('lifted');
         const t = dropTarget(e.clientX, e.clientY);
-        if (t.cr) this.playCard(d.id, +t.cr.dataset.cr);
-        else if (t.cm) this.playCard(d.id, +t.cm.dataset.cm);
+        if (t.foe) this.fightCard(d.id);
+        else if (t.nem) this.fightCard(d.id, 'rival');
+        else if (t.cr) this.playCard(d.id, +t.cr.dataset.cr);
+        else if (t.cm) { const def = GP.CARDS[(this.g.hand.find((c) => c.id === d.id) || {}).key] || {}; if (def.target || def.rival) this.playCard(d.id, +t.cm.dataset.cm); else this.fightCard(d.id, +t.cm.dataset.cm); }
         else if (t.stage && !this.g.needsTarget(d.id)) this.playCard(d.id);
         else { if (!this.g.needsTarget(d.id)) this.armed = null; this.refresh(); }
       };
@@ -163,7 +156,7 @@
       $('game').addEventListener('click', (e) => {
         // touch: small print on the table is hard to read at phone size, so a tap shows it full size
         if (this.touch && !this.armed) {
-          const info = e.target.closest('.cr, .cm, .chip, #goal');
+          const info = e.target.closest('.cr, .cm, .chip, #goal, #foe, .nemesis');
           if (info) return this.peek(info);
         }
         const cr = e.target.closest('.cr'), cm = e.target.closest('.cm.rival');
@@ -184,6 +177,8 @@
       const def = d && GP.CARDS[d.key];
       document.querySelectorAll('.cr').forEach((x) => x.classList.toggle('armable', !!(def && def.target === true)));
       document.querySelectorAll('.cm.rival').forEach((x) => x.classList.toggle('armable', !!(def && (def.target === 'rival' || def.rival || def.hit))));
+      $('foe').classList.toggle('armable', !!(def && (def.hit || def.guard) && !def.target && this.g.foe()));
+      document.querySelectorAll('.nemesis').forEach((x) => x.classList.toggle('armable', !!(def && def.hit && !def.target)));
     }
 
     peek(el) {
@@ -217,7 +212,8 @@
       el.classList.add('focus');
       const why = el.getAttribute('title');
       const d = GP.CARDS[(this.g.hand.find((c) => c.id === id) || {}).key] || {};
-      this.toast(why ? why : d.target === 'rival' ? 'Tap again, then tap a rival. Or drag it onto one.' : d.target ? 'Tap again, then tap an agenda item. Or drag it onto one.' : 'Tap again to play it.', !!why);
+      const fight = this.g.foe() && (d.hit || d.guard) && !d.target ? ' Tap the ⚔🛡 strip to fight with it.' : '';
+      this.toast(why ? why : d.target === 'rival' ? 'Tap again, then tap a rival. Or drag it onto one.' : d.target ? 'Tap again, then tap an agenda item. Or drag it onto one.' : 'Tap again to use it.' + fight, !!why);
     }
     tapCard(id) {
       const g = this.g;
@@ -235,15 +231,25 @@
     }
     playCard(id, target) {
       const why = this.g.play(id, target);
-      if (why) { this.toast(why, true); GP.sfx('bad'); } else { this.armed = null; if (target != null) GP.sfx('stamp'); }
+      if (why) { this.toast(why, true); GP.sfx('bad'); } else { this.armed = null; GP.sfx(target != null ? 'stamp' : 'play'); }
+      this.refresh();
+    }
+    fightCard(id, target) {
+      const d = GP.CARDS[(this.g.hand.find((c) => c.id === id) || {}).key] || {};
+      const why = this.g.fightWith(id, target);
+      if (why) { this.toast(why, true); GP.sfx('bad'); } else { this.armed = null; GP.sfx(d.hit ? 'fight' : 'block', this.g.tf.fought); if (target === 'rival') return this.refresh(); $('foe').classList.remove('struck'); void $('foe').offsetWidth; $('foe').classList.add('struck'); }
       this.refresh();
     }
     endTurn() {
       const g = this.g;
       if (g.pending || g.state !== 'playing') return;
-      if (g.act === 3 && g.agenda.length && !this.confirmSilent) {
+      const t = g.trouble, harm = t ? Math.max(0, t.dmg - g.guard) : 0;
+      if (!this.confirmSilent && ((g.act === 3 && g.agenda.length) || (t && (harm > 0 || !t.dmg)))) {
         this.confirmSilent = true;
-        this.toast(`${g.agenda.length} agenda item${g.agenda.length > 1 ? 's' : ''} will pass in silence. Press again to go ahead.`, true);
+        const bits = [];
+        if (t) bits.push(`${GP.TROUBLES[t.key].name} will strike${harm ? ` for ${harm}` : ''}`);
+        if (g.act === 3 && g.agenda.length) bits.push(`the agenda item passes in silence`);
+        this.toast(`${bits.join(', and ')}. Press again to go ahead.`, true);
         this.refresh();
         return;
       }
@@ -271,23 +277,53 @@
 
     renderTop() {
       const g = this.g;
-      const chip = (icon, val, label, cls) => `<div class="chip ${cls || ''}" title="${esc(label)}"><span class="ci">${icon}</span><b>${val}</b></div>`;
-      let row = `<div class="chip resolve ${g.resolve <= 10 ? 'warn' : ''}" title="Resolve: your health"><span class="ci">❤️</span><b>${g.resolve}</b><i class="bar"><i style="width:${Math.max(0, g.resolve) / GP.CONFIG.resolve * 100}%"></i></i></div>`;
-      if (g.fight) row += chip('🛡', g.guard, 'Composure: blocks the next attack');
+      // every counter says what it is, in words
+      const chip = (icon, val, word, cls, tip) => `<div class="chip ${cls || ''}" title="${esc(tip || word)}"><span class="ci">${icon}</span><b>${val}</b><small>${esc(word)}</small></div>`;
+      let row = chip('❤️', g.resolve, 'resolve', 'resolve' + (g.resolve <= 10 ? ' warn' : ''), 'Resolve: your health. At 0 the dream is over.');
+      if (g.guard) row += chip('🛡', g.guard, 'blocking', 'guard', 'Blocks this much harm at the end of the turn');
       if (g.act < 3) {
-        row += chip('🌾', g.res.grain, 'Grain. Everyone eats 1 a season.', g.res.grain <= g.followers.length ? 'warn' : '') + chip('🪵', g.res.timber, 'Timber') + chip('🪙', g.res.coin, 'Coin') +
-          chip('👥', `${g.followers.length}/${g.capacity()}`, 'Followers / room') + chip('💭', g.vision, 'Vision') + chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
+        row += chip('🌾', g.res.grain, 'grain', g.res.grain <= g.followers.length ? 'warn' : '', 'Grain. Everyone eats 1 a season.') + chip('🪵', g.res.timber, 'timber');
+        if (g.act === 2 || g.res.coin) row += chip('🪙', g.res.coin, 'coin');
+        row += chip('👥', `${g.followers.length}/${g.capacity()}`, 'followers', '', 'Followers / room in your huts') + chip('💭', g.vision, 'vision');
+        if (g.act === 2) row += chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       } else {
-        row += chip('⭐', g.favour, 'Favour', g.favour < 2 ? 'warn' : '') + chip('⏳', g.patience, "King's patience", g.patience <= 2 ? 'warn' : '') + chip('📜', g.credit + '%', 'Your credit', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '') +
+        row += chip('⭐', g.favour, 'favour', g.favour < 2 ? 'warn' : '', 'Favour: spent to refuse changes and on office tricks') + chip('⏳', g.patience, "King's patience", g.patience <= 2 ? 'warn' : '', "At 0 the King cancels the Grail") +
+          chip('📜', g.credit + '%', 'your credit', g.credit < GP.CONFIG.stolenBelow ? 'warn' : '', 'Below 50% the King takes the glory') + chip('🌀', g.drift(), 'drift', g.drift() > GP.CONFIG.driftForgiven ? 'warn' : '', 'How far the Grail has drifted from the dream. Over 2 and it is no longer the Grail.') +
           chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       }
       $('counters').innerHTML = row;
-      $('goal').textContent = g.goal();
+      const r = g.road();
+      $('goal').innerHTML = `<b>${esc(r.head)}</b> ${r.steps.map((st) => `<span class="step${st.done ? ' done' : ''}${st.now ? ' now' : ''}">${st.done ? '✔' : st.now ? '⚔' : '☐'} ${esc(st.text)}</span>`).join('')}${r.note ? `<i>${esc(r.note)}</i>` : ''}`;
       const who = g.act < 3 ? `${g.founder.name}, ${g.founder.age}` : `${g.heir.name}, ${g.heir.age}`;
-      $('actbox').innerHTML = `<div class="act">${ACTS[g.act].split(' · ')[1]}</div><div class="sub">${ACTS[g.act].split(' · ')[0]} · ${g.act < 3 ? g.season() + ', ' : ''}Year ${g.year} · ${esc(who)}</div>
+      $('actbox').innerHTML = `<div class="act">${ACTS[g.act].split(' · ')[1]}</div><div class="sub">${ACTS[g.act].split(' · ')[0]} · ${g.act < 3 ? g.season() : 'Year ' + g.year} · ${esc(who)}</div>
         <button id="medallion" title="The Grail and the chronicle (C)"><canvas id="minigrail" width="64" height="64"></canvas></button>`;
       const mc = $('minigrail').getContext('2d'); mc.imageSmoothingEnabled = false; GP.drawGrail(mc, 32, 54, 2, g.muts);
       $('medallion').onclick = () => this.toggleDrawer();
+      this.renderFoe();
+    }
+
+    // The thing to fight this turn: the season's Trouble, or a boss. Drag cards onto it.
+    renderFoe() {
+      const g = this.g, el = $('foe');
+      if (g.state !== 'playing' || !g.foe()) { el.hidden = true; return; }
+      el.hidden = false;
+      const bar = (hp, max) => `<div class="fbar"><i style="width:${Math.max(0, hp) / max * 100}%"></i><span>${Math.max(0, hp)} / ${max} ⚔ ${g.fight ? 'to win' : 'to drive off'}</span></div>`;
+      if (g.fight) {
+        const b = GP.BOSSES[g.fight.key], it = g.intent();
+        const harm = it.type === 'attack' ? Math.max(0, it.n - g.guard) : 0;
+        const what = it.type === 'attack' ? `Strikes for ${it.n}${g.guard ? ` (you block ${Math.min(g.guard, it.n)}, take ${harm})` : ''}` : it.type === 'curse' ? `Adds ${it.n} ${GP.CARDS[it.key].name} to your deck` : it.type === 'drain' ? `Takes ${it.n >= 99 ? 'all your' : it.n} ${it.res}` : 'Raises a last-minute change';
+        el.className = 'boss';
+        el.innerHTML = `<div class="fh"><span class="fi">👑</span><div><b>${esc(b.name)}</b><small>Boss</small></div></div>${bar(g.fight.hp, g.fight.maxHp)}<div class="fnext">Next: <b>${esc(what)}</b></div><div class="fhow">Drag cards here to fight: ⚔ hurts, 🛡 blocks</div>`;
+        return;
+      }
+      const t = g.trouble, d = GP.TROUBLES[t.key];
+      const harm = Math.max(0, t.dmg - g.guard);
+      el.className = 'trouble';
+      el.innerHTML = `<div class="fh"><span class="fi">${d.icon}</span><div><b>${esc(d.name)}</b><small>${g.act === 3 ? 'Office Trouble' : 'Trouble this season'}</small></div></div>
+        ${t.hp ? bar(t.hp, t.maxHp) : '<div class="fbar none"><span>Cannot be driven off. Only 🛡 helps.</span></div>'}
+        <div class="fnext">${t.dmg ? `Season's end: strikes for <b>${t.dmg}</b>${g.guard ? ` (you block ${Math.min(g.guard, t.dmg)})` : ''}${harm ? `, and <b>${esc(d.failText)}</b>` : '. Fully blocked!'}` : `Unless driven off: <b>${esc(d.failText)}</b>`}</div>
+        ${t.hp && d.winText ? `<div class="fwin">Drive it off: ${esc(d.winText)}</div>` : ''}
+        <div class="fhow">Drag cards here to fight: ⚔ hurts, 🛡 blocks</div>`;
     }
 
     renderTable() {
@@ -304,8 +340,19 @@
       for (let i = mine.length; i < GP.SEATS; i++) left += `<div class="cm empty"><span class="ci">🪑</span><div class="cb"><span>${i === mine.length ? 'Empty seat: play a Charter card' : 'Empty seat'}</span></div></div>`;
       $('yours').innerHTML = left;
       const rv = g.rivals();
-      $('rivals').classList.toggle('compact', rv.length > 2);
-      $('rivals').innerHTML = rv.length ? '<div class="th">Rival committees</div>' + rv.map(plaque).join('') : '';
+      $('rivals').classList.toggle('compact', rv.length > 1);
+      $('rivals').innerHTML = this.nemesisHTML() + (rv.length ? '<div class="th">Rival committees</div>' + rv.map(plaque).join('') : '');
+    }
+
+    // the act's rival: he schemes every turn, and all of it comes back as strength when you face him
+    nemesisHTML() {
+      const g = this.g;
+      if (g.fight || g.state !== 'playing') return '';
+      const b = g.rival();
+      this.portraits = this.portraits || {};
+      const src = this.portraits[b.sprite] || (this.portraits[b.sprite] = GP.sprite(b.sprite, 4).toDataURL());
+      return `<div class="nemesis" data-nemesis="1" title="${esc(b.sub)}"><img src="${src}" alt=""><div class="nb"><small>Your rival</small><b>${esc(b.name)}</b>
+        <div class="scheme">Scheming <span>${g.scheme}</span></div><p>All of it becomes his strength when you face him. Drag ⚔ here to undo it.</p>${g.rivalNews ? `<i>${esc(g.rivalNews)}</i>` : ''}</div></div>`;
     }
 
     renderAgenda() {
@@ -314,20 +361,28 @@
       el.hidden = false;
       el.innerHTML = `<div class="agenda-h">${g.fight ? 'Last-minute changes' : `Meeting ${g.meeting} of ${GP.CONFIG.meetings} · ${esc(g.room().name.replace(/^The /, ''))}${g.room().online ? ' (online)' : ''}`}</div><div class="agenda-row">${g.agenda.map((cr) => {
         const r = GP.RIVALS[cr.by], ch = GP.CHANGES[cr.key];
-        return `<div class="cr" data-cr="${cr.id}"><div class="who">${esc(r.name)}</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text)}</div><div class="sev">Drift +${cr.sev}${cr.back ? ' · came back bigger' : ''}</div></div>`;
+        return `<div class="cr" data-cr="${cr.id}"><div class="who">${esc(r.name)} proposes</div><div class="crt">${esc(cr.title)}</div><div class="crx">${esc(ch.text.replace(/ \(.*\)$/, ''))}</div>
+          <div class="ans"><span>🙂 <b>Nod</b>: accept it, +2 favour</span><span>✋ <b>Object</b>: refuse it, -2 favour</span><span>👥 <b>Working Group</b>: later, and bigger</span></div>
+          <div class="sev">Ignored: it passes. Drift +${cr.sev}${ch.credit ? `, credit ${ch.credit}` : ''}${cr.back ? ' (came back bigger)' : ''}</div></div>`;
       }).join('')}</div>`;
     }
 
     renderHand() {
       const g = this.g;
       const n = g.hand.length;
+      // new cards in hand: deal them in with a riffle of draw sounds
+      const seen = this.seenHand || new Set(), fresh = g.hand.filter((c) => !seen.has(c.id));
+      this.seenHand = new Set(g.hand.map((c) => c.id));
+      if (fresh.length && !g.pending) fresh.forEach((c, i) => GP.sfx('draw', i, i * 0.075));
       const spread = Math.min(176, 590 / Math.max(1, n - 1));
       $('hand').innerHTML = g.hand.map((c, i) => {
         const off = i - (n - 1) / 2;
         const d = GP.CARDS[c.key];
         const tgt = d.target === true && g.agenda[0] ? g.agenda[0].id : d.target === 'rival' && g.rivals()[0] ? g.rivals()[0].id : undefined;
         const style = `left:${380 + off * spread - 85}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 3}px) rotate(${off * 4}deg); z-index:${10 + i}`;
-        return this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt), armed: this.armed === c.id, style, cost: g.costOf(c), up: c.up });
+        const html = this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt) && g.canFight(c.id), armed: this.armed === c.id, style, cost: g.costOf(c), up: c.up });
+        const k = fresh.indexOf(c);
+        return k >= 0 ? html.replace('class="gcard', `style="--deal:${k * 75}ms" class="dealt gcard`) : html;
       }).join('');
       if (this.focus != null) {
         const f = document.querySelector(`#hand .gcard[data-id="${this.focus}"]`);
@@ -380,7 +435,7 @@
     showModal(html, wire) {
       const m = $('modal');
       // card picks get a wide dialog with big cards, scaled to the screen like the table
-      m.innerHTML = `<div class="dialog${html.includes('pickrow') ? ' picks' : ''}">${html}</div>`;
+      m.innerHTML = `<div class="dialog${html.includes('pickrow') || html.includes('class="pack"') ? ' picks' : ''}">${html}</div>`;
       m.hidden = false;
       this.modalOpen = true;
       $('toast').className = '';
@@ -401,7 +456,8 @@
       const paras = (t) => t.split('\n\n').map((x) => `<p>${esc(x)}</p>`).join('');
       if (g.state === 'ended') return this.showEnd();
       if (p.type === 'story') {
-        this.showModal(`<h2>${esc(p.title)}</h2>${paras(p.text)}<div class="btns"><button class="primary" id="ok">Continue</button></div>`, (m) => {
+        const who = p.sprite ? `<img class="portrait" src="${GP.sprite(p.sprite, 10).toDataURL()}" alt="">` : '';
+        this.showModal(`<h2>${esc(p.title)}</h2>${who}${paras(p.text)}<div class="btns"><button class="primary" id="ok">${p.id === 'rival' ? 'Bring it on' : 'Continue'}</button></div>`, (m) => {
           m.querySelector('#ok').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(0); this.refresh(); };
         });
       } else if (p.type === 'event') {
@@ -421,6 +477,12 @@
           m.querySelectorAll('[data-pick]').forEach((el) => (el.onclick = () => { this.modalKey = null; this.closeModal(); g.choose(+el.dataset.pick); GP.sfx('stamp'); this.refresh(); }));
           m.querySelector('#skip').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(-1); this.refresh(); };
         });
+      } else if (p.type === 'pack') {
+        this.showPack(p);
+      } else if (p.type === 'carry') {
+        this.showModal(`<h2>${esc(p.title)}</h2><p>${esc(p.text)}</p><div class="pickrow small">${p.options.map((k, i) => this.cardHTML(k, { pick: i, from: `Act ${p.acts[i] === 1 ? 'I' : 'II'}: ${GP.CARDS[p.from[i]].name}` })).join('')}</div>`, (m) => {
+          m.querySelectorAll('[data-pick]').forEach((el) => (el.onclick = () => { this.modalKey = null; this.closeModal(); g.choose(+el.dataset.pick); GP.sfx('good'); this.refresh(); }));
+        });
       } else if (p.type === 'reward' || p.type === 'seizure') {
         const seized = p.seized ? `<h4>Seized by the Crown</h4><div class="pickrow">${p.seized.map((k) => this.cardHTML(k, { stamp: 'SEIZED', noOffice: true })).join('')}</div><h4>Respond</h4>` : '';
         this.showModal(`<h2>${esc(p.title)}</h2>${paras(p.text)}${seized}<div class="pickrow">${p.options.map((k, i) => this.cardHTML(k, { pick: i })).join('')}</div>${p.type === 'reward' ? `<div class="btns">${g.sharpenable().length ? '<button id="sharpen">Sharpen a card instead (costs 1 less)</button>' : ''}<button id="skip">Skip, keep the deck lean</button></div>` : ''}`, (m) => {
@@ -431,6 +493,32 @@
           if (sh) sh.onclick = () => { this.modalKey = null; this.closeModal(); g.choose(-2); this.refresh(); };
         });
       }
+    }
+
+    // A pack of face-down cards. Hover to see how rare each one is; click to flip it open.
+    showPack(p) {
+      const g = this.g;
+      const rarity = (k) => (GP.CARDS[k].tier === 'rare' ? 'rare' : 'common');
+      this.showModal(`<h2>${esc(p.title)}</h2><p>${esc(p.text)}</p>
+        <div class="pack">${p.options.map((k, i) => `<div class="pslot r-${rarity(k)}" data-slot="${i}"><div class="pinner"><div class="pback"><span>✠</span><em>${rarity(k) === 'rare' ? 'Rare' : 'Common'}</em></div><div class="pfront">${this.cardHTML(k, {})}</div></div></div>`).join('')}</div>
+        <div class="btns"><button id="all">Open all</button><button class="primary" id="ok" disabled>Take them</button></div>`, (m) => {
+        const slots = [...m.querySelectorAll('.pslot')];
+        let n = 0;
+        const done = () => { if (slots.every((x) => x.classList.contains('open'))) { const ok = m.querySelector('#ok'); ok.disabled = false; m.querySelector('#all').hidden = true; } };
+        const flip = (el, delay) => {
+          if (el.classList.contains('open')) return;
+          el.classList.add('open');
+          const rare = el.classList.contains('r-rare');
+          GP.sfx(rare ? 'rare' : 'flip', n++, delay || 0);
+          done();
+        };
+        slots.forEach((el) => {
+          el.onclick = () => flip(el);
+          el.onpointerenter = () => { if (!el.classList.contains('open') && el.classList.contains('r-rare')) GP.sfx('hover'); };
+        });
+        m.querySelector('#all').onclick = () => slots.filter((x) => !x.classList.contains('open')).forEach((el, i) => setTimeout(() => flip(el), i * 280));
+        m.querySelector('#ok').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(0); GP.sfx('good'); this.refresh(); };
+      });
     }
 
     showEnd() {
@@ -453,12 +541,10 @@
     showIntro() {
       this.introOpen = true;
       this.showModal(`<h2>Grail Pending</h2>
-        <p>One night, a peasant named Odo dreams of a cup made of light. He tells everyone. The village throws him out. Twice.</p>
-        <p>Every choice is a card. Play cards to forage, rant at strangers and dream, until the exile hut becomes a village and the village builds a Grail Workshop.</p>
-        <p>Then the King notices. What happens after that involves meetings.</p>
-        <p>Bad cards will find their way into your deck: hangovers, debts, grudges, paperwork. Bosses will come for your resolve. Random things will happen.</p>
-        <p>Charter committees to work for you every turn. Rival committees will form too: argue them down, vote them out, defund them or take them over.</p>
-        <p class="hint">${this.touch ? 'Tap a card to read it, tap again to play it. Drag cards onto agenda items or rival committees to target them. Tap the little Grail for the chronicle.' : 'Click a card to play it, or drag it into the scene. Drag cards onto agenda items or rival committees to target them. E ends the turn, C opens the chronicle, M mutes the music.'}</p>
+        <p>Odo dreamed of a cup made of light, told everyone, and was thrown out of the village. Twice.</p>
+        <p><b>Each turn, Trouble turns up.</b> Drag cards onto it to fight: ⚔ drives it off, 🛡 blocks its blow. Or ${this.touch ? 'tap' : 'click'} a card to use its normal effect. You cannot do both, so choose.</p>
+        <p>The banner at the top always says how to reach the next act.</p>
+        <p class="hint">${this.touch ? 'Tap a card to read it, tap again to use it.' : 'E ends the turn, M mutes the music.'}</p>
         <div class="btns"><button class="primary" id="go">Begin the dream</button></div>`, (m) => {
         m.querySelector('#go').onclick = () => { this.introOpen = false; this.closeModal(); this.refresh(); };
       });

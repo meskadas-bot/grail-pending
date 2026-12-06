@@ -62,6 +62,8 @@
       this.resolve = C().resolve;
       this.guard = 0;
       this.fight = null;
+      this.trouble = null;
+      this.scheme = 0;
       this.bonusHours = 0;
       this.queue = [];
       this.committees = [];
@@ -74,8 +76,13 @@
       this.hand = [];
       this.exhausted = [];
       for (const k of GP.STARTER.village) this.addCard(k, true);
+      this.pastDecks = {};
+      this.energy = this.maxEnergy();
+      this.openPack(3);
+      this.meetRival();
+      this.next = 'turn';
       this.say(`${this.founder.name} dreamed of a cup made of light, told everyone, and was thrown out of the village. Twice.`, 'story');
-      this.startTurn();
+      this.advance();
     }
 
     // ---------- helpers used by cards ----------
@@ -172,7 +179,7 @@
       if (this.act === 3) {
         // the heir cracks at the unveiling: the Chancellor takes the credit
         this.credit = 0;
-        this.say('You crack. The Lord Chancellor unveils the Grail himself and thanks his own vision.', 'bad');
+        this.say('You crack. Lord Betko unveils the Grail himself and thanks his own vision.', 'bad');
         this.fight = null;
         return this.finish();
       }
@@ -224,10 +231,11 @@
     hitTarget(n, t) {
       if (t && t.side === 'rival') this.hitCommittee(t, n);
       else if (this.fight) this.bossHit(n);
+      else if (this.trouble && this.trouble.hp > 0) this.troubleHit(n);
       else this.hitCommittee(this.weakestRival(), n);
       if (this.fight && this.fight.hp <= 0) this.winFight();
     }
-    autoHit(n, src) { if (this.fight || this.rivals().length) { this.say(`${src}: ${n} ⚔.`, 'd'); this.hitTarget(n); } }
+    autoHit(n, src) { if (this.fight || (this.trouble && this.trouble.hp > 0) || this.rivals().length) { this.say(`${src}: ${n} ⚔.`, 'd'); this.hitTarget(n); } }
     burn(card) {
       this.hand = this.hand.filter((x) => x !== card);
       this.deck = this.deck.filter((x) => x !== card);
@@ -286,6 +294,7 @@
       this.guard = 0;
       this.tf = {};
       if (this.act === 3 && !this.fight) this.openMeeting();
+      else if (!this.fight) this.spawnTrouble();
       this.drawCards(C().handSize);
       this.committeeTick('start');
     }
@@ -321,13 +330,106 @@
       this.fx.push({ type: 'play', key: c.key });
       const target = this.targetById(targetId);
       d.play(this, target);
-      if (d.hit && target && target.side === 'rival' && this.committees.includes(target)) this.hitCommittee(target, d.hit);
-      else if (d.hit && this.fight) this.bossHit(d.hit);
-      if (this.fight) {
-        if (d.guard) { this.guard += d.guard; this.float(`+${d.guard} composure`, 'center', '#9fd0ff'); }
-        if (this.fight.hp <= 0) this.winFight();
-      }
+      if (this.fight && this.fight.hp <= 0) this.winFight();
       return null;
+    }
+
+    // ---------- fighting: drag a card onto the Trouble, the boss or a rival committee ----------
+    // The card is spent for its ⚔ (hits) and 🛡 (blocks harm this turn) instead of its normal effect.
+    foe() { return this.fight ? 'boss' : this.trouble ? 'trouble' : null; }
+    canFight(cardId, targetId) {
+      if (this.state !== 'playing' || this.pending) return 'Not now.';
+      const c = this.hand.find((x) => x.id === cardId);
+      if (!c) return 'Not in hand.';
+      const d = GP.CARDS[c.key];
+      if (d.cost == null) return 'This card cannot be played. It just sits there.';
+      if (!d.hit && !d.guard) return 'This card is no use in a fight.';
+      if (this.costOf(c) > this.energy) return this.act === 3 ? 'Not enough hours left in this meeting.' : 'Not enough energy this season.';
+      if (targetId === 'rival') return this.fight ? 'Fight the boss directly.' : d.hit ? null : 'Only ⚔ undoes his scheming.';
+      const t = this.targetById(targetId);
+      if (t && t.side === 'rival') return d.hit ? null : 'This card has no ⚔ to hit a committee with.';
+      if (t) return 'You cannot fight that.';
+      if (!this.foe()) return 'Nothing to fight right now.';
+      return null;
+    }
+    fightWith(cardId, targetId) {
+      const why = this.canFight(cardId, targetId);
+      if (why) return why;
+      const c = this.hand.find((x) => x.id === cardId);
+      const d = GP.CARDS[c.key];
+      this.energy -= this.costOf(c);
+      this.tf.played = true;
+      this.tf.count = (this.tf.count || 0) + 1;
+      this.tf.fought = (this.tf.fought || 0) + 1;
+      this.hand = this.hand.filter((x) => x !== c);
+      if (d.exhaust) { this.exhausted.push(c); this.deck = this.deck.filter((x) => x !== c); } else this.discard.push(c);
+      this.stats.cardsPlayed++;
+      this.stats.fought = (this.stats.fought || 0) + 1;
+      this.fx.push({ type: 'play', key: c.key, fight: true });
+      if (targetId === 'rival') { const n = Math.min(this.scheme, d.hit); this.scheme -= n; this.float(n ? `-${n} scheming` : 'Nothing to undo yet', 'throne', '#ffd27a'); this.fx.push({ type: 'hit' }); return null; }
+      const t = this.targetById(targetId);
+      if (t && t.side === 'rival') { this.hitCommittee(t, d.hit); return null; }
+      if (d.guard) { this.guard += d.guard; this.float(`+${d.guard} 🛡`, 'center', '#9fd0ff'); }
+      if (d.hit) { if (this.fight) this.bossHit(d.hit); else this.troubleHit(d.hit); }
+      if (this.fight && this.fight.hp <= 0) this.winFight();
+      return null;
+    }
+
+    // ---------- the act's rival: schemes every turn, then is the boss ----------
+    rival() { return GP.BOSSES[{ 1: 'elder', 2: 'collector', 3: 'chancellor' }[this.act]]; }
+    meetRival() { const b = this.rival(); this.rivalNews = ''; this.push({ type: 'story', id: 'rival', title: b.name, text: b.meet, sprite: b.sprite }); }
+    rivalSchemes(n) {
+      if (this.fight || this.state !== 'playing') return;
+      const b = this.rival();
+      this.scheme += n;
+      const joke = b.jokes[(this.rivalJoke = (this.rivalJoke || 0) + 1) % b.jokes.length];
+      this.rivalNews = /^[A-Z]/.test(joke) ? joke : `${b.short} ${joke}`;
+      this.say(`${this.rivalNews} (+${n} scheming)`, 'bad');
+      this.float(`+${n} scheming`, 'throne', '#d0a0ff');
+    }
+
+    // ---------- Trouble: one per season (acts 1-2) or per meeting (act 3) ----------
+    spawnTrouble() {
+      const room = this.act === 3 ? this.room().key : null, season = this.season();
+      let pool = Object.keys(GP.TROUBLES).filter((k) => { const t = GP.TROUBLES[k]; return t.acts.includes(this.act) && (!t.rooms || t.rooms.includes(room)) && (!t.season || t.season === season) && k !== this.lastTrouble; });
+      if (this.act === 1 && this.turn === 0) pool = ['goat'];
+      if (!pool.length) { this.trouble = null; return; }
+      const key = this.pick(pool), t = GP.TROUBLES[key];
+      // it gets worse the longer you dawdle
+      const s = this.act === 3 ? Math.floor((this.meeting - 1) / 2) : Math.floor(this.actTurn / 3);
+      const hp = t.hp ? t.hp + s : 0;
+      this.trouble = { key, hp, maxHp: hp, dmg: t.dmg ? t.dmg + s : 0 };
+      this.lastTrouble = key;
+      this.fx.push({ type: 'trouble', key });
+    }
+    troubleHit(n) {
+      const t = this.trouble;
+      if (!t || n <= 0) return;
+      if (!t.hp) { this.float('It cannot be fought off. Block it.', 'boss', '#d0c0ff'); return; }
+      t.hp -= n;
+      this.float(`-${n}`, 'boss', '#ffd27a');
+      this.fx.push({ type: 'hit' });
+      if (t.hp <= 0) {
+        const d = GP.TROUBLES[t.key];
+        this.trouble = null;
+        this.stats.drivenOff = (this.stats.drivenOff || 0) + 1;
+        this.say(`Driven off: ${d.name}.${d.winText ? ' ' + d.winText + '.' : ''}`, 'good');
+        this.float('Driven off!', 'boss', '#9be07a');
+        this.fx.push({ type: 'drivenoff', key: t.key });
+        d.win(this);
+      }
+    }
+    // end of season: whatever is still here strikes
+    troubleStrike() {
+      const t = this.trouble;
+      if (!t) return;
+      const d = GP.TROUBLES[t.key];
+      this.trouble = null;
+      const dmg = Math.max(0, t.dmg - this.guard);
+      if (t.dmg && dmg < t.dmg) this.float(`blocked ${t.dmg - dmg}`, 'center', '#9fd0ff');
+      this.hurt(dmg, d.name);
+      if (dmg > 0 || !t.dmg) { d.fail(this); this.say(`${d.name}: ${d.failText}.`, 'bad'); }
+      this.stats.struck = (this.stats.struck || 0) + 1;
     }
 
     // ---------- bosses ----------
@@ -339,9 +441,15 @@
     }
     startFight(key) {
       const b = GP.BOSSES[key];
-      this.fight = { key, hp: b.hp, maxHp: b.hp, i: 0 };
+      // the rival has been scheming all act: every point you let slide is extra strength now
+      const hp = b.hp + this.scheme;
+      this.fight = { key, hp, maxHp: hp, i: 0 };
+      if (this.scheme) this.say(`${b.short} brings ${this.scheme} points of scheming to the fight.`, 'bad');
+      this.scheme = 0;
       this.say(`${b.name} arrives, ${b.sub}`, 'story');
       if (this.act === 3) { this.agenda = []; }
+      // turning up unprepared makes the Elder bolder
+      if (key === 'elder') { const miss = (this.followers.length < C().act1.followers) + (this.vision < C().act1.vision); if (miss) { this.fight.hp += 4 * miss; this.fight.maxHp = this.fight.hp; this.say('You are not ready, and even Dunstan can tell.', 'bad'); } }
       if (key === 'chancellor') { this.addCommittee('lastminute'); this.addCommittee('forms'); }
       this.next = 'turn';
     }
@@ -357,12 +465,12 @@
       if (key !== 'chancellor' && this.sharpenable().length) this.push({ type: 'sharpen', title: 'Victory Sharpens the Mind', text: 'Pick a card. It costs 1 less from now on.', options: this.sharpenable().map((c) => c.id) });
       this.fx.push({ type: 'bosswin', key });
       if (key === 'elder') {
-        this.heal(8);
+        this.heal(12);
         this.push({ type: 'story', id: 'village', title: 'The Hut Becomes a Village',
-          text: `The Elder storms off, muttering. Two of your old neighbours stay behind to listen.\n\nTen winters pass. ${this.founder.name}'s followers have children, the children have opinions, and somebody builds a fence. It is a village now, and villages need a Grail Workshop.\n\nNew cards: Build the Grail Workshop, Plough a Field.` });
+          text: `Dunstan wanders off, arguing with a hedge. Two of his own villagers stay behind to listen to you instead.\n\nTen winters pass. ${this.founder.name}'s followers have children, the children have opinions, and somebody builds a fence. It is a village now, and villages need a Grail Workshop.\n\nNew cards: Build the Grail Workshop, Plough a Field.` });
       } else if (key === 'collector') {
-        this.heal(8);
-        const why = this.progress >= C().act2.progressForKing ? 'The Tax Collector leaves, but his report about your marvellous half-a-cup reaches the Court.' : 'The Tax Collector leaves, and his report about a mad village building a holy cup reaches the Court.';
+        this.heal(12);
+        const why = this.progress >= C().act2.progressForKing ? 'The Reeve of Sinisterby slinks home, but the racket has reached the Court: two villages, one cup, and yours is half built.' : 'The Reeve of Sinisterby slinks home, but the racket has reached the Court: two villages fighting over a holy cup.';
         this.push({ type: 'story', id: 'herald', title: 'A Herald Arrives',
           text: `${why}\n\nA herald unrolls a very long scroll. "By order of His Majesty, the Grail is hereby a Royal Initiative. Your idea has been graciously Acquired. Thank you for your service."` });
         this.fx.push({ type: 'herald' });
@@ -393,6 +501,7 @@
       if (this.state !== 'playing' || this.pending) return;
       this.curseTick();
       this.committeeTick('end');
+      this.troubleStrike();
       if (this.act === 3) {
         if (this.fight) { this.fightEndTurn(); this.discard.push(...this.hand); this.hand = []; this.next = 'turn'; return this.advance(); }
         return this.closeMeeting();
@@ -405,7 +514,8 @@
       this.next = 'turn';
       if (this.fight) return this.advance();
       this.spawnScheduled(this.actTurn);
-      if (this.act === 1 && this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) {
+      this.rivalSchemes(this.act);
+      if (this.act === 1 && ((this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) || this.actTurn >= C().act1.maxTurns)) {
         this.bossIntro('elder');
         return this.advance();
       }
@@ -468,6 +578,37 @@
       this.founder.age = 30 + this.year;
     }
 
+    // A pack of face-down cards opened at the start of each act. Rarity is rolled per card.
+    openPack(n) {
+      const pool = [...new Set(GP.REWARD_POOL[this.act])].filter((k) => GP.CARDS[k].tier !== 'special');
+      const rares = pool.filter((k) => GP.CARDS[k].tier === 'rare'), rest = pool.filter((k) => GP.CARDS[k].tier !== 'rare');
+      const take = (arr) => arr.splice(Math.floor(this.rng() * arr.length), 1)[0];
+      const opts = [];
+      for (let i = 0; i < n; i++) {
+        const k = (this.rng() < (i === n - 1 ? 0.55 : 0.2) && rares.length) || !rest.length ? take(rares) : take(rest);
+        if (k) opts.push(k);
+      }
+      const names = { 1: 'A Pilgrim\'s Bundle', 2: 'A Village Pack', 3: 'A Royal Starter Kit' };
+      this.push({ type: 'pack', options: opts, title: names[this.act], text: 'New act, new deck. Open every card: they are all yours.' });
+    }
+    // the last act: carry one habit from each earlier deck (as its office version)
+    offerCarry(n, of) {
+      const seen = new Set(), opts = [];
+      // up to three from each old deck, best first
+      for (const act of [1, 2]) {
+        const keys = (this.pastDecks[act] || []).slice().sort((a, b) => ({ rare: 0, common: 1 }[GP.CARDS[a].tier] ?? 2) - ({ rare: 0, common: 1 }[GP.CARDS[b].tier] ?? 2));
+        let n = 0;
+        for (const k of keys) {
+          const o = GP.CARDS[k].office;
+          if (n >= 3 || !o || !GP.CARDS[o] || seen.has(o)) continue;
+          seen.add(o); n++;
+          opts.push({ key: o, from: k, act });
+        }
+      }
+      if (!opts.length) return;
+      this.push({ type: 'carry', options: opts.map((o) => o.key), from: opts.map((o) => o.from), acts: opts.map((o) => o.act), title: `Bring a Habit to the Office (${n} of ${of})`, text: 'Pick a card from your old decks. It turns into its office version.' });
+    }
+
     offerReward() {
       const pool = [...new Set(GP.REWARD_POOL[this.act])];
       const rares = pool.filter((k) => GP.CARDS[k].tier === 'rare'), rest = pool.filter((k) => GP.CARDS[k].tier !== 'rare');
@@ -489,6 +630,8 @@
       else if (p.type === 'event') { const e = GP.EVENTS.find((x) => x.key === p.key); const o = e.options[i]; this.say(`${e.title}: ${o.label}.`, 'story'); o.go(this); }
       else if (p.type === 'remove') { if (i >= 0) this.removeCard(i); }
       else if (p.type === 'sharpen') { if (i >= 0) this.sharpen(i); }
+      else if (p.type === 'pack') { for (const k of p.options) this.addCard(k, true); this.say(`Opened ${p.title}: ${p.options.map((k) => GP.CARDS[k].name).join(', ')}.`, 'good'); }
+      else if (p.type === 'carry') { const k = p.options[i] || p.options[0]; this.addCard(k, true); this.say(`${this.heir.name} brings an old habit to the office: ${GP.CARDS[k].name}.`, 'good'); }
       else if (p.type === 'seizure') { this.choice = p.options[i]; this.enterOffice(); }
       else if (p.type === 'story') {
         if (p.id === 'village') this.enterVillage();
@@ -505,8 +648,14 @@
       this.year += 10;
       this.founder.age = 30 + this.year;
       this.res.coin += 2;
-      this.addCard('buildWorkshop');
-      this.addCard('buildField');
+      // a fresh deck for a new act; only grudges follow you
+      this.pastDecks[1] = this.deck.filter((c) => GP.CARDS[c.key].kind !== 'curse').map((c) => c.key);
+      const keep = this.deck.filter((c) => c.key === 'grudge');
+      this.deck = []; this.drawPile = []; this.discard = []; this.hand = []; this.exhausted = [];
+      for (const c of keep) { this.deck.push(c); this.discard.push(c); }
+      for (const k of GP.STARTER.village2) this.addCard(k, true);
+      this.openPack(4);
+      this.meetRival();
       for (const f of this.followers) f.doing = 'settle';
       // the village grows a little on its own over ten years
       this.buildings.hut++;
@@ -544,11 +693,11 @@
       this.year += 6;
       const heirName = this.pick(GP.NAMES.filter((n) => n !== 'Odo'));
       this.heir = { name: heirName, age: 19 };
-      // the heir inherits the family deck, translated into office life
-      const village = this.deck.slice();
+      // a fresh office deck: the basics, a pack, and two habits carried over from the old decks
+      this.pastDecks[2] = this.deck.filter((c) => GP.CARDS[c.key].kind !== 'curse').map((c) => c.key);
+      const keep = this.deck.filter((c) => c.key === 'grudge');
       this.deck = []; this.drawPile = []; this.discard = []; this.hand = []; this.exhausted = [];
-      const translated = [];
-      for (const c of village) { const o = GP.CARDS[c.key].office; if (o) { const n = this.addCard(o, true); if (c.up) n.up = true; translated.push(o); } }
+      for (const c of keep) { this.deck.push(c); this.discard.push(c); }
       for (const k of GP.STARTER.office) this.addCard(k, true);
       if (ch === 'hide') this.addCard('original', true);
       // the reward for reaching the office: a way to cheat the online meetings
@@ -561,12 +710,13 @@
       if (kept.length) this.say(`The family's committees carry on in the office: ${kept.map((k) => GP.COMMITTEES[k].name).join(', ')}.`, 'good');
       this.say(`${this.founder.name} died at ${this.founder.age}, still drawing cups in the air. ${heirName}, aged 19, is hired as Junior Under-Clerk of the Royal Grail Initiative.`, 'story');
       this.fx.push({ type: 'act', act: 3 });
-      const counts = {};
-      for (const k of translated) counts[k] = (counts[k] || 0) + 1;
-      const list = Object.entries(counts).map(([k, n]) => `${GP.CARDS[k].name}${n > 1 ? ' ×' + n : ''}`).join(', ');
       this.next = 'turn';
       this.push({ type: 'story', id: 'office', title: 'The Royal Grail Initiative',
-        text: `Years pass. ${this.founder.name} dies, still drawing cups in the air.\n\n${heirName}, aged 19, joins the Royal Grail Initiative as Junior Under-Clerk. The King's experts will now help, at great length.\n\nEverything ${heirName} learned at home turns into office habits: ${list || 'nothing useful'}.\n\nEach meeting brings change requests. Answer them with cards, or they pass in silence. You have ${C().meetings} meetings before the Grand Unveiling, in a different room each time. Some are held online, on the Royal Scrying Call.\n\nA reward for making it this far: a cousin in the Royal Ravenry slips you a card, Hack the Scrying Call. It only works in online meetings.` });
+        text: `${this.founder.name} dies, still drawing cups in the air. ${heirName}, aged 19, becomes Junior Under-Clerk of the Royal Grail Initiative.\n\nFive meetings until the Grand Unveiling. Each one brings a change request and some office Trouble.\n\nYou get a new deck: pick two habits from your old decks, then open your Royal Starter Kit. A cousin in the Royal Ravenry also slips you Hack the Scrying Call, for online meetings.` });
+      this.offerCarry(1, 2);
+      this.offerCarry(2, 2);
+      this.openPack(3);
+      this.meetRival();
     }
 
     // ---------- office ----------
@@ -581,6 +731,7 @@
       const n = GP.AGENDA_SIZE[this.meeting - 1] || 2;
       for (let i = 0; i < n; i++) { const k = this.pickChange(); if (k) this.agenda.push(this.makeCR(k)); }
       this.spawnScheduled(this.meeting);
+      this.spawnTrouble();
       this.committeeTick('meeting');
       this.say(`Meeting ${this.meeting} of ${C().meetings}. Agenda: ${this.agenda.map((a) => a.title).join('; ') || 'biscuits'}.`, 'story');
     }
@@ -628,6 +779,7 @@
     drift() { return this.muts.reduce((a, m) => a + m.sev, 0); }
     closeMeeting() {
       for (const cr of this.agenda.slice()) { this.agenda = this.agenda.filter((a) => a !== cr); this.applyMutation(cr, true); }
+      this.rivalSchemes(3);
       const passive = 1 + this.clerks;
       this.addProgress(passive);
       this.patience -= 1;
@@ -666,22 +818,34 @@
       this.fx.push({ type: 'end', kind });
     }
 
-    // Short "what now" line for the HUD.
-    goal() {
-      if (this.state === 'ended') return 'The saga is over. Start a new one?';
-      if (this.fight) {
-        const b = GP.BOSSES[this.fight.key], it = this.intent();
-        const what = it.type === 'attack' ? `attack for ${it.n} (block with 🛡)` : it.type === 'curse' ? `add ${it.n} ${GP.CARDS[it.key].name} to your deck` : it.type === 'drain' ? `take ${it.n >= 99 ? 'all your' : it.n} ${it.res}` : 'raise a change request';
-        return `${b.name} (${Math.max(0, this.fight.hp)}/${this.fight.maxHp}). Next turn they will ${what}: "${it.text}". Hit back with ⚔ cards.`;
-      }
+    // The road to the next act, as a short checklist for the HUD: { head, steps: [{ text, done }] }.
+    road() {
       const c = C();
-      if (this.act === 1) return `Exile. Gather ${c.act1.followers} followers (${this.followers.length}/${c.act1.followers}) and ${c.act1.vision} Vision (${Math.min(this.vision, c.act1.vision)}/${c.act1.vision}). Everyone eats 1 grain a season.`;
-      if (this.act === 2) {
-        if (!this.buildings.workshop) return 'Village. Build the Grail Workshop (4 timber, 2 coin), then Hammer at It.';
-        return `Village. Grail work ${this.progress}/${c.progressNeeded}. At ${c.act2.progressForKing}, the King will notice. (He notices after ${c.act2.maxTurns} seasons anyway.)`;
+      if (this.state === 'ended') return { head: 'The saga is over', steps: [] };
+      if (this.act === 1) {
+        const f = this.followers.length, v = Math.min(this.vision, c.act1.vision);
+        return { head: 'To found a village:', steps: [
+          { text: `${f}/${c.act1.followers} followers`, done: f >= c.act1.followers },
+          { text: `${v}/${c.act1.vision} Vision`, done: this.vision >= c.act1.vision },
+          { text: 'out-argue Elder Dunstan', done: false, now: this.fight && this.fight.key === 'elder' },
+        ], note: this.fight ? '' : `He comes anyway in ${Math.max(0, c.act1.maxTurns - this.actTurn)} season${c.act1.maxTurns - this.actTurn === 1 ? '' : 's'}` };
       }
-      return `Office, meeting ${this.meeting}/${c.meetings}. Answer the agenda with cards. Anything left unanswered passes in silence.`;
+      if (this.act === 2) {
+        const left = Math.max(0, c.act2.maxTurns - this.actTurn);
+        return { head: 'To catch the King\'s eye:', steps: [
+          { text: 'build the Grail Workshop', done: !!this.buildings.workshop },
+          { text: `${Math.min(this.progress, c.act2.progressForKing)}/${c.act2.progressForKing} Grail work`, done: this.progress >= c.act2.progressForKing },
+          { text: 'beat the Reeve of Sinisterby', done: false, now: !!this.fight },
+        ], note: this.fight ? '' : `He comes anyway in ${left} season${left === 1 ? '' : 's'}` };
+      }
+      if (this.fight) return { head: 'The Grand Unveiling:', steps: [{ text: 'beat Lord Betko', done: false, now: true }], note: 'or he takes all the credit' };
+      return { head: `Meeting ${this.meeting} of ${c.meetings}, then the Unveiling.`, steps: [
+        { text: `drift ${this.drift()} (keep it ${c.driftForgiven} or less)`, done: this.drift() <= c.driftForgiven },
+        { text: `credit ${this.credit}% (keep ${c.stolenBelow}%+)`, done: this.credit >= c.stolenBelow },
+        { text: `${this.progress}/${c.progressNeeded} Grail work`, done: this.progress >= c.progressNeeded },
+      ] };
     }
+    goal() { const r = this.road(); return r.head + ' ' + r.steps.map((s) => (s.done ? '✔ ' : '') + s.text).join(', '); }
   }
 
   GP.Saga = Saga;
