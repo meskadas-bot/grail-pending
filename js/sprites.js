@@ -33,6 +33,7 @@
     grey:   ['............', '............', '...HHHHHH...', '..HHHHHHHH..', '..H.H..H.H..'],
     band:   ['............', '............', '...HHHHHH...', '..HHHHHHHHH.', '...........H'],
     clerk:  ['............', '...HHHHHH...', '...HHHHHH...', '..HHHHHHHH..', '............'],
+    quiff:  ['...HHHHHH...', '..HHHHHHHHH.', '.HHHHHHHHHHH', '..HHHHHHHHHH', '...H.....HH.'],
     wild:   ['.H..H..H..H.', '..HHHHHHHH..', '.HHHHHHHHHH.', 'HHH......HHH', '.H........H.'],
   };
 
@@ -44,6 +45,10 @@
     pitchfork: [[11, 3, 'K'], [10, 3, 'K'], [11, 4, 'K'], [11, 5, 'K'], [11, 6, 'K'], [11, 7, 'K'], [11, 8, 'K'], [11, 9, 'K'], [11, 10, 'K']],
     hammer: [[11, 8, 'V'], [10, 8, 'V'], [11, 9, 'K'], [11, 10, 'K']],
     scroll: [[10, 10, 'P'], [11, 10, 'P'], [10, 11, 'P'], [11, 11, 'P']],
+    derp: [[4, 5, 'S'], [5, 5, 'E'], [6, 7, 'W']],
+    lefthammer: [[0, 8, 'V'], [1, 8, 'V'], [0, 9, 'K'], [0, 10, 'K']],
+    chain: [[4, 9, 'A'], [5, 10, 'A'], [6, 10, 'A'], [7, 9, 'A'], [5, 11, 'M'], [6, 11, 'M']],
+    purse: [[11, 10, 'M'], [10, 11, 'M'], [11, 11, 'M'], [11, 9, 'K']],
     apron: [[4, 10, 'A'], [5, 11, 'A'], [6, 11, 'A'], [7, 10, 'A'], [4, 11, 'A'], [7, 11, 'A'], [4, 12, 'A'], [5, 12, 'A'], [6, 12, 'A'], [7, 12, 'A']],
   };
 
@@ -59,6 +64,9 @@
     rebel:      { head: 'band',  pal: { H: '#c23a2b', B: '#5e8c3a', A: '#7b5a32', L: '#6b4d2c', K: '#8b6a3c' }, extras: ['pitchfork'] },
     mad:        { head: 'wild',  pal: { H: '#e8e3d0', B: '#7d5a8c', A: '#d9a521', L: '#5c4030', K: '#8b6a3c' }, extras: ['pitchfork'] },
     child:      { head: 'hair',  pal: { H: '#a0602c', B: '#d9b44a', A: '#c08a2e', L: '#6b4d2c' } },
+    oaf:        { head: 'grey',  pal: { H: '#d8d0c0', B: '#7a5a2c', A: '#4a3520', L: '#3a2c1c', K: '#8b6a3c', W: '#bfe3ff' }, extras: ['derp', 'pitchfork'] },
+    lefty:      { head: 'cap',   pal: { H: '#2f5d32', B: '#b5762a', A: '#e8d27a', L: '#4a3520', V: '#8d949c', K: '#6b4d2c' }, extras: ['lefthammer'] },
+    posh:       { head: 'quiff', pal: { H: '#5a3a22', B: '#2c3e70', A: '#f2c230', L: '#1d2540', M: '#e0b030', K: '#6b4d2c' }, extras: ['chain', 'purse'] },
     clerk:      { head: 'clerk', pal: { H: '#26222b', B: '#26222b', A: '#f6f0d8', L: '#1a171e', P: '#f6f0d8' }, extras: ['scroll'] },
   };
 

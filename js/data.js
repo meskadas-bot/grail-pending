@@ -7,14 +7,14 @@
     energy: 3,
     hours: 4, // office 'energy' per meeting
     progressNeeded: 8, // Grail work units: bowl, stem, foot, jewels (2 each)
-    act1: { followers: 3, vision: 4 },
-    act2: { progressForKing: 4, maxTurns: 10 },
+    act1: { followers: 3, vision: 4, maxTurns: 6 }, // the Elder comes when you are ready, or after 6 seasons
+    act2: { progressForKing: 4, maxTurns: 6 },
     meetings: 5,
     rewardEvery: 2, // pick a new card every N turns in acts 1-2
     stolenBelow: 50, // credit below this means the King gets the glory
     driftForgiven: 2, // up to this much drift, it is still recognisably the Grail
     patience: 10,
-    resolve: 30, // your health: bosses, curses and hunger wear it down
+    resolve: 36, // your health: bosses, curses and hunger wear it down
     eventChance: 0.4, // chance of a random event after a season (acts 1-2); the office has one between every meeting
     grudgeChance: 0.5, // chance a refused rival slips a Grudge into your deck
   };
@@ -69,11 +69,11 @@
     midnight: { kind: 'village', office: 'precedent', tier: 'rare', name: 'Midnight Vision', cost: 0, icon: '🌙', text: '+2 Vision. Exhaust.', flavour: 'This time the cup winked.', exhaust: true, valuable: true,
       play: (g) => g.addVision(2) },
 
-    crowd: { kind: 'village', office: 'crowd', tier: 'common', name: 'Whip Up the Crowd', cost: 1, icon: '🔥', text: 'For each other card played this turn: +1 grain and +1 timber (office: +1 favour and +2 credit).', flavour: 'Momentum is just a mob with a plan.',
+    crowd: { kind: 'village', office: 'crowd', tier: 'common', name: 'Whip Up the Crowd', cost: 1, icon: '🔥', text: 'For each other card played this turn: +1 grain and +1 timber.', officeText: 'For each other card played this turn: +1 favour and +2 credit.', flavour: 'Momentum is just a mob with a plan.',
       play: (g) => { const n = (g.tf.count || 1) - 1; if (!n) return g.float('Nobody is whipped up yet.', 'center'); if (g.act === 3) { g.favour += n; g.credit = Math.min(100, g.credit + 2 * n); g.float(`+${n} favour, +${2 * n} credit`, 'table'); } else { g.gain('grain', n, 'village'); g.gain('timber', n, 'village'); } } },
     pilgrimage: { kind: 'village', office: 'footnote', tier: 'common', act: 2, name: 'Pilgrimage', cost: 1, icon: '🥾', text: '+1 Vision per 2 followers (up to 4).', flavour: 'A long walk to a place where a cup might once have been.',
       play: (g) => g.addVision(Math.max(1, Math.min(4, Math.floor(g.followers.length / 2)))) },
-    alchemy: { kind: 'village', office: 'alchemy', tier: 'rare', name: 'Lessons Learned', cost: 1, icon: '⚗️', text: 'Exhaust every curse in your hand. Each one: +2 resolve and +2 coin (office: +2 favour). Draw 1 per curse.', flavour: 'Every mistake is a learning opportunity, according to the man who made them all.',
+    alchemy: { kind: 'village', office: 'alchemy', tier: 'rare', name: 'Lessons Learned', cost: 1, icon: '⚗️', text: 'Exhaust every curse in your hand. Each one: +2 resolve, +2 coin, draw 1.', officeText: 'Exhaust every curse in your hand. Each one: +2 resolve, +2 favour, draw 1.', flavour: 'Every mistake is a learning opportunity, according to the man who made them all.',
       play: (g) => { const cs = g.hand.filter((c) => GP.CARDS[c.key].kind === 'curse'); if (!cs.length) return g.float('No curses in hand. Wasted wisdom.', 'center'); for (const c of cs) { g.hand = g.hand.filter((x) => x !== c); g.deck = g.deck.filter((x) => x !== c); g.exhausted.push(c); } const n = cs.length; g.heal(2 * n); if (g.act === 3) g.favour += 2 * n; else g.gain('coin', 2 * n); g.say(`Lessons learned from ${n} mistake${n > 1 ? 's' : ''}.`, 'good'); g.drawCards(n); } },
 
     // ---------- the seizure (special choice cards) ----------
@@ -126,14 +126,17 @@
   GP.SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
   GP.STARTER = {
-    village: ['forage', 'forage', 'forage', 'chop', 'chop', 'rant', 'rant', 'dream'],
+    // every act starts a fresh deck, plus a pack you open
+    village: ['forage', 'forage', 'chop', 'chop', 'rant', 'rant', 'dream'],
+    village2: ['forage', 'chop', 'chop', 'market', 'firewood', 'buildWorkshop', 'buildField'],
     // The heir's office deck is the family deck translated (see each card's office:), plus these.
     office: ['nod', 'nod', 'group', 'object'],
   };
 
   GP.REWARD_POOL = {
-    1: ['sermon', 'sketch', 'windfall', 'buildHut', 'midnight', 'crowd', 'alchemy'],
-    2: ['buildHut', 'buildField', 'masterwork', 'market', 'firewood', 'feast', 'craftsman', 'elder', 'sermon', 'midnight', 'pilgrimage', 'crowd', 'alchemy'],
+    // Act I is about the dream (Vision, followers); Act II about building (timber, coin, Grail work). Few cards are shared.
+    1: ['sermon', 'sketch', 'windfall', 'buildHut', 'midnight'],
+    2: ['buildHut', 'buildField', 'masterwork', 'market', 'firewood', 'feast', 'craftsman', 'elder', 'pilgrimage', 'crowd', 'alchemy'],
     3: ['precedent', 'takecredit', 'footnote', 'flatter', 'memo', 'clerk', 'minutes', 'order', 'alchemy', 'crowd'],
   };
 
@@ -173,15 +176,15 @@
   // Curses clog your hand. Most can't be played; some hurt you if they are still in hand when the turn ends.
   Object.assign(GP.CARDS, {
     hangover: { kind: 'curse', tier: 'curse', name: 'Hangover', cost: null, icon: '🤢', office: 'hangover', text: 'Unplayable. Takes up space in your hand.', flavour: 'The mead was "medicinal".' },
-    gossip: { kind: 'curse', tier: 'curse', name: 'Gossip', cost: null, icon: '🗣️', office: 'gossip', text: 'Unplayable. End of turn in hand: -2 resolve (village) or -2 favour (office).', flavour: 'They say you talk to cups.', endInHand: (g) => { if (g.act === 3) { g.favour -= 2; g.float('-2 favour (Gossip)', 'table', '#ff9b8a'); } else g.hurt(2, 'Gossip'); } },
-    debt: { kind: 'curse', tier: 'curse', name: 'Debt', cost: 1, icon: '📉', office: 'debt', text: 'Pay 2 coin (or 2 favour) to clear it. End of turn in hand: -1 coin, -1 resolve.', flavour: 'The Abbey charges interest in prayers and coin.', exhaust: true,
+    gossip: { kind: 'curse', tier: 'curse', name: 'Gossip', cost: null, icon: '🗣️', office: 'gossip', text: 'Unplayable. End of turn in hand: -2 resolve.', officeText: 'Unplayable. End of turn in hand: -2 favour.', flavour: 'They say you talk to cups.', endInHand: (g) => { if (g.act === 3) { g.favour -= 2; g.float('-2 favour (Gossip)', 'table', '#ff9b8a'); } else g.hurt(2, 'Gossip'); } },
+    debt: { kind: 'curse', tier: 'curse', name: 'Debt', cost: 1, icon: '📉', office: 'debt', text: 'Pay 2 coin to clear it. End of turn in hand: -1 coin, -1 resolve.', officeText: 'Pay 2 favour to clear it. End of turn in hand: -1 resolve.', flavour: 'The Abbey charges interest in prayers and coin.', exhaust: true,
       req: (g) => (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : g.res.coin >= 2 ? null : 'Needs 2 coin.'),
       play: (g) => { if (g.act === 3) g.favour -= 2; else g.res.coin -= 2; g.float('Debt paid', 'center', '#9be07a'); },
       endInHand: (g) => { if (g.res.coin) g.res.coin--; g.hurt(1, 'Debt'); } },
     plaguerat: { kind: 'curse', tier: 'curse', name: 'Plague Rat', cost: null, icon: '🐀', office: 'paperwork', text: 'Unplayable. End of turn in hand: -2 grain, -1 resolve.', flavour: 'He has a name. It is Gerald.', endInHand: (g) => { g.res.grain = Math.max(0, g.res.grain - 2); g.hurt(1, 'Plague Rat'); } },
     grudge: { kind: 'curse', tier: 'curse', name: 'Grudge', cost: null, icon: '😠', office: 'grudge', text: 'Unplayable. End of turn in hand: -2 resolve. Follows you between acts.', flavour: 'Somebody wrote your name in a small book.', endInHand: (g) => g.hurt(2, 'Grudge') },
     doubt: { kind: 'curse', tier: 'curse', name: 'Doubt', cost: null, icon: '😟', office: 'doubt', text: 'Unplayable. End of turn in hand: -1 resolve.', flavour: 'What if it was just a dream about a cup?', endInHand: (g) => g.hurt(1, 'Doubt') },
-    paperwork: { kind: 'curse', tier: 'curse', name: 'Paperwork', cost: 1, icon: '🗂️', office: 'paperwork', text: 'Spend 1 to file it away (exhaust). End of turn in hand: -1 patience.', flavour: 'Form 7b, in triplicate, about Form 7a.', exhaust: true,
+    paperwork: { kind: 'curse', tier: 'curse', name: 'Paperwork', cost: 1, icon: '🗂️', office: 'paperwork', text: 'Spend 1 to file it away (exhaust). End of turn in hand: -1 resolve.', officeText: 'Spend 1 to file it away (exhaust). End of turn in hand: -1 King\'s patience.', flavour: 'Form 7b, in triplicate, about Form 7a.', exhaust: true,
       play: (g) => g.float('Filed', 'table', '#d0c0ff'), endInHand: (g) => { if (g.act === 3) { g.patience -= 1; g.float('-1 patience (Paperwork)', 'throne', '#ff9b8a'); } else g.hurt(1, 'Paperwork'); } },
 
     // risky cards: good now, bad later
@@ -218,35 +221,41 @@
   for (const k in COMBAT) { GP.CARDS[k].hit = COMBAT[k][0]; GP.CARDS[k].guard = COMBAT[k][1]; }
 
   GP.REWARD_POOL[1].push('bet', 'borrow', 'confess');
-  GP.REWARD_POOL[2].push('bet', 'moonshine', 'borrow', 'burn', 'confess');
+  GP.REWARD_POOL[2].push('moonshine', 'burn');
   GP.REWARD_POOL[3].push('leak', 'feastleak', 'overpromise', 'underthecart', 'shred');
 
   // Bosses. intents cycle in order; you always see the next one.
   GP.BOSSES = {
-    elder: { name: 'The Village Elder', sub: 'who threw you out. Twice.', sprite: 'artisan', hp: 17, act: 1,
-      intro: 'The Elder of your old village has walked all the way out here to tell you, in person, that you are wrong. If your followers hear enough of it, they will go home. Win the argument (argue: ⚔) and keep your composure (🛡).',
+    elder: { name: 'Elder Dunstan of Lower Muckford', short: 'Elder Dunstan', sub: 'the village idiot, promoted', sprite: 'oaf', hp: 12, act: 1,
+      intro: 'Elder Dunstan of Lower Muckford, the village next door, has decided your cup is his idea. He cannot spell "cup". He is here to argue about it.\n\nEvery bit of scheming you let slide makes him stronger now.',
+      meet: 'Meet your rival: Elder Dunstan of Lower Muckford, the village next door. He once lost an argument to a duck. He has heard about your dream and decided it was his idea.\n\nEvery season he schemes. Everything he gets away with, he brings to your final showdown. Drag ⚔ cards onto him to undo it.',
+      jokes: ['tried to milk a bull. Twice.', 'is building a Grail out of mud. It dissolved.', 'told your followers the sky is a lid.', 'counted his fingers, got eleven, and is very proud.', 'challenged a scarecrow to a duel, and lost.', 'is telling everyone your cup is a hat.', 'ate the map to Jerusalem.'],
       intents: [
-        { type: 'attack', n: 4, text: 'Wags a finger' },
+        { type: 'attack', n: 4, text: 'Explains that the sky is a lid' },
         { type: 'curse', key: 'doubt', n: 2, text: 'Plants Doubt' },
-        { type: 'attack', n: 7, text: 'Lectures about proper cups' },
-        { type: 'drain', res: 'grain', n: 3, text: 'Confiscates your berries' },
+        { type: 'attack', n: 7, text: 'Shouts about proper cups' },
+        { type: 'drain', res: 'grain', n: 3, text: 'Eats your berries' },
       ] },
-    collector: { name: 'The Royal Tax Collector', sub: 'here to assess the Grail.', sprite: 'aristocrat', hp: 21, act: 2,
-      intro: 'Before the King takes an interest, his Tax Collector takes an inventory. He would like to discuss your undeclared cup.',
+    collector: { name: 'The Reeve of Sinisterby', short: 'Sinisterby', sub: 'the left-handed village', sprite: 'lefty', hp: 14, act: 2,
+      intro: 'Sinisterby, where everyone is left-handed and proud of it, has built its own Grail. It pours upwards. Their Reeve has come to prove theirs is the real one, before the King hears of either.\n\nEvery bit of scheming you let slide makes him stronger now.',
+      meet: 'Meet your new rival: Sinisterby, the left-handed village over the hill, and its Reeve. They hold their spoons wrong on purpose. They have started building their own Grail, and it pours upwards.\n\nThey scheme every season. Drag ⚔ cards onto them to undo it.',
+      jokes: ['Sinisterby is building a backwards Grail. It pours upwards.', 'They wrote your name in mirror-writing on every barn.', 'Their left-handed scythes cut your hedges, from the wrong side.', 'Sinisterby declared right hands "a passing fad".', 'Their smiths poached your timber, left-handedly.', 'They stitched a banner: GRAIL (BUT LEFTIER).', 'They sent a letter. It only makes sense in a mirror.'],
       intents: [
-        { type: 'drain', res: 'coin', n: 99, text: 'Collects all your coin' },
-        { type: 'attack', n: 6, text: 'Itemises your sins' },
-        { type: 'curse', key: 'debt', n: 1, text: 'Issues a fine (Debt)' },
-        { type: 'attack', n: 8, text: 'Audits your hut' },
-        { type: 'curse', key: 'paperwork', n: 2, text: 'Hands you forms' },
+        { type: 'drain', res: 'coin', n: 99, text: 'Charges a left-hand toll' },
+        { type: 'attack', n: 6, text: 'Mocks your right hand' },
+        { type: 'curse', key: 'debt', n: 1, text: 'Sends a bill, written backwards' },
+        { type: 'attack', n: 8, text: 'Throws a left hook' },
+        { type: 'curse', key: 'paperwork', n: 2, text: 'Hands you mirror-written forms' },
       ] },
-    chancellor: { name: 'The Lord Chancellor', sub: 'at the Grand Unveiling.', sprite: 'knight', hp: 26, act: 3,
-      intro: 'At the Grand Unveiling, the Lord Chancellor stands between you and the cloth. He intends to unveil it himself, with some last-minute improvements. Win, or he takes all the credit.',
+    chancellor: { name: 'Lord Konstantin Betko', short: 'Lord Betko', sub: 'posh, corrupt, and in charge of the Unveiling', sprite: 'posh', hp: 18, act: 3,
+      intro: 'Lord Konstantin Betko has never done a day of work, but his hair has. At the Grand Unveiling he stands between you and the cloth, ready to unveil it himself, with some last-minute improvements. Win, or he takes all the credit.',
+      meet: 'Meet Lord Konstantin Betko: Keeper of the Royal Grail Budget, Chairman of four committees, owner of the finest hair in the kingdom. It takes two servants and a jar of goose fat to hold it up. He has never finished a sentence that did not end in "for my cousin".\n\nHe schemes at every meeting. Everything he gets away with, he brings to the Grand Unveiling. Drag ⚔ cards onto him to undo it.',
+      jokes: ['had his quiff re-lacquered at the Crown\'s expense.', 'gave the Contract for Cups to his cousin.', 'moved the Grail budget into a "consultancy" he owns.', 'asked if the Grail could be renamed the Betko Cup.', 'billed the Treasury for four hundred combs.', 'lost a vote, then found it again under his hair.', 'brought his own mirror to the meeting. Looked in it the whole time.'],
       intents: [
         { type: 'cr', text: 'Proposes a last-minute change' },
         { type: 'attack', n: 7, text: 'Questions your competence' },
         { type: 'curse', key: 'paperwork', n: 2, text: 'Demands the forms, again' },
-        { type: 'attack', n: 10, text: 'Gives a speech about himself' },
+        { type: 'attack', n: 10, text: 'Gives a speech about his hair' },
         { type: 'cr', text: 'Proposes another small change' },
       ] },
   };
@@ -321,7 +330,7 @@
     { key: 'newcouncil', acts: [2], title: 'The Neighbours Want a Say', text: 'The next village over has heard about your Grail and would like to be consulted. Regularly.',
       options: [
         { label: 'Invite them in', text: 'Gain a free Charter: Village Council card.', go: (g) => g.addCard('ch_council') },
-        { label: 'Ignore them', text: 'They form the Gossip Circle about you.', go: (g) => g.addCommittee('gossips') },
+        { label: 'Ignore them', text: 'They gossip about you. Add a Gossip to your deck.', go: (g) => g.addCurse('gossip', 'The neighbours talk.') },
       ] },
     { key: 'whisper', acts: [3], title: 'Office Gossip', text: 'There is a rumour going around that the Grail was somebody else\'s idea. It is true. It was yours.',
       options: [
@@ -336,13 +345,13 @@
   const per = (n, f) => (g, c) => { c.t = (c.t || 0) + 1; if (c.t % n === 0) f(g, c); };
   GP.COMMITTEES = {
     // yours
-    dreamers: { side: 'you', name: 'Circle of Dreamers', icon: '🌙', office: 'ethics', text: 'Each turn: +1 Vision. In boss fights: +3 🛡.', flavour: 'They meet at night and agree about everything.',
-      end: (g) => { if (g.act < 3) g.addVision(1); }, start: (g) => { if (g.fight) g.guard += 3; } },
+    dreamers: { side: 'you', name: 'Circle of Dreamers', icon: '🌙', office: 'ethics', text: 'Each turn: +1 Vision, and +3 🛡 against Trouble or a boss.', flavour: 'They meet at night and agree about everything.',
+      end: (g) => { if (g.act < 3) g.addVision(1); }, start: (g) => { if (g.fight || g.trouble) g.guard += 3; } },
     council: { side: 'you', name: 'Village Council', icon: '🏛️', office: 'tea', text: 'Each turn: +2 grain, +1 resolve.', flavour: 'Minutes are taken by the only person who can write.',
       end: (g) => { g.res.grain += 2; g.heal(1); } },
     mill: { side: 'you', name: 'Mill Guild', icon: '⚙️', office: 'pr', text: 'Each turn: +1 coin, and every field makes +1 more grain.', flavour: 'Grinding, mostly each other.',
       end: (g) => { g.res.coin += 1; g.res.grain += g.buildings.field; } },
-    debate: { side: 'you', name: 'Debating Society', icon: '🗯️', office: 'debate', text: 'Each turn: 3 ⚔ to the boss, or to the weakest rival committee.', flavour: 'Undefeated, mainly because nobody else turns up.',
+    debate: { side: 'you', name: 'Debating Society', icon: '🗯️', office: 'debate', text: 'Each turn: 3 ⚔ at the boss or Trouble (else the weakest rival).', flavour: 'Undefeated, mainly because nobody else turns up.',
       end: (g) => g.autoHit(3, 'Debating Society') },
     steering: { side: 'you', name: 'Steering Committee', icon: '🧭', office: 'steering', text: 'The first card you play each turn costs 0.', flavour: 'It steers. Where is not in its remit.' },
     ethics: { side: 'you', name: 'Ethics Board', icon: '⚖️', office: 'ethics', text: 'Start of turn: burn one curse in your hand.', flavour: 'Shocked, every week, by something new.',
@@ -401,12 +410,12 @@
       req: (g, t) => needRival(g, t) || (g.favour >= Math.ceil(t.hp / 3) ? null : `Needs ${Math.ceil(t.hp / 3)} favour.`), play: (g, t) => { g.favour -= Math.ceil(t.hp / 3); g.dissolve(t, 'voted out'); } },
     rally: { kind: 'village', office: 'vote', tier: 'common', name: 'Rally the Villagers', cost: 1, icon: '🔥', target: 'rival', text: 'Dissolve a rival committee if you have followers equal to a third of its quorum.', flavour: 'Torches optional. Pitchforks encouraged.',
       req: (g, t) => needRival(g, t) || (g.followers.length >= Math.ceil(t.hp / 3) ? null : `Needs ${Math.ceil(t.hp / 3)} followers.`), play: (g, t) => g.dissolve(t, 'chased out of town') },
-    defund: { kind: 'village', office: 'defund', tier: 'common', name: 'Cut Their Budget', cost: 1, icon: '✂️', target: 'rival', text: '2 coin (or 2 favour): a rival committee loses 8 quorum.', flavour: 'Their biscuits are the first to go.',
+    defund: { kind: 'village', office: 'defund', tier: 'common', name: 'Cut Their Budget', cost: 1, icon: '✂️', target: 'rival', text: '2 favour: a rival committee loses 8 quorum.', flavour: 'Their biscuits are the first to go.',
       req: (g, t) => needRival(g, t) || (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : g.res.coin >= 2 ? null : 'Needs 2 coin.'),
       play: (g, t) => { if (g.act === 3) g.favour -= 2; else g.res.coin -= 2; g.hitCommittee(t, 8); } },
     coopt: { kind: 'village', office: 'coopt', tier: 'rare', name: 'Take It Over', cost: 2, icon: '🎩', target: 'rival', text: 'A rival committee with 8 quorum or less becomes yours (needs a free seat).', flavour: 'Same people, new letterhead.',
       req: (g, t) => needRival(g, t) || (t.hp <= 8 ? (seat(g)) : 'Its quorum is still above 8.'), play: (g, t) => g.takeOver(t) },
-    poach: { kind: 'village', office: 'poach', tier: 'common', name: 'Poach a Member', cost: 0, icon: '🪝', target: 'rival', text: 'A rival committee loses 4 quorum. You gain a follower (or 2 favour).', flavour: 'We have better biscuits.',
+    poach: { kind: 'village', office: 'poach', tier: 'common', name: 'Poach a Member', cost: 0, icon: '🪝', target: 'rival', text: 'A rival committee loses 4 quorum. +2 favour.', flavour: 'We have better biscuits.',
       req: needRival, play: (g, t) => { g.hitCommittee(t, 4); if (g.act === 3) g.favour += 2; else g.addFollower('peasant', 'defected from a rival committee.'); } },
   });
   for (const k of ['vote', 'defund', 'coopt', 'poach', 'convene', 'quorum']) if (!GP.CARDS[k].office || GP.CARDS[k].kind === 'office') GP.CARDS[k].office = k;
@@ -414,9 +423,43 @@
   Object.assign(COMBAT, { convene: [0, 3], quorum: [0, 0], vote: [0, 0], rally: [0, 0], defund: [0, 0], coopt: [0, 0], poach: [0, 0] });
   for (const k in GP.CARDS) if (GP.CARDS[k].charter) { GP.CARDS[k].hit = 0; GP.CARDS[k].guard = 3; }
 
-  GP.REWARD_POOL[1].push('ch_dreamers', 'ch_debate', 'convene', 'poach');
-  GP.REWARD_POOL[2].push('ch_council', 'ch_mill', 'ch_debate', 'ch_steering', 'convene', 'quorum', 'rally', 'defund', 'coopt', 'poach');
+  GP.REWARD_POOL[1].push('ch_dreamers', 'ch_debate', 'convene');
+  GP.REWARD_POOL[2].push('ch_council', 'ch_mill', 'ch_steering', 'convene');
   GP.REWARD_POOL[3].push('ch_ethics', 'ch_sayno', 'ch_wgwg', 'ch_cups', 'ch_pr', 'ch_tea', 'ch_steering', 'convene', 'quorum', 'vote', 'defund', 'coopt', 'poach');
+  // ---------- v0.10: Trouble ----------
+  // Every season (and every meeting) one Trouble turns up. It strikes at the end of the season unless you deal with it.
+  // Drag a card onto it to FIGHT: the card's ⚔ drives it off, its 🛡 blocks the harm. Tapping a card instead uses its normal effect.
+  // hp 0 = can't be driven off, only blocked. dmg 0 = harmless, but its "fail" still happens unless you drive it off.
+  const lose = (k, n) => (g) => { const l = Math.min(g.res[k], n); if (l) { g.res[k] -= l; g.float(`-${l} ${k}`, 'center', '#ff9b8a'); } };
+  const vis = (n) => (g) => { if (n > 0) g.addVision(n); else if (g.vision > 0) { g.vision = Math.max(0, g.vision + n); g.float(`${n} vision`, 'sky', '#ff9b8a'); } };
+  const fav = (n) => (g) => { g.favour += n; g.float(`${n > 0 ? '+' : ''}${n} favour`, 'table', n > 0 ? '#9be07a' : '#ff9b8a'); };
+  const cred = (n) => (g) => { g.credit = Math.max(0, Math.min(100, g.credit + n)); g.float(`${n > 0 ? '+' : ''}${n} credit`, 'table', n > 0 ? '#9be07a' : '#ff9b8a'); };
+  GP.TROUBLES = {
+    // act 1: the exile
+    goat: { acts: [1], name: 'A Goat Eats Your Sketches', icon: '🐐', hp: 3, dmg: 2, failText: '-1 Vision', winText: '+2 grain (goat milk)', fail: vis(-1), win: (g) => g.gain('grain', 2) },
+    wolves: { acts: [1, 2], name: 'Wolves at the Hut', icon: '🐺', hp: 5, dmg: 4, failText: '-2 grain', winText: '+2 grain', fail: lose('grain', 2), win: (g) => g.gain('grain', 2) },
+    hecklers: { acts: [1], name: 'Hecklers from Your Old Village', icon: '🍅', hp: 4, dmg: 3, failText: '-1 Vision', winText: '+1 Vision', fail: vis(-1), win: vis(1) },
+    rain: { acts: [1, 2], name: 'Endless Rain', icon: '🌧️', hp: 0, dmg: 4, failText: '-1 timber', winText: '', fail: lose('timber', 1), win: () => {} },
+    doom: { acts: [1], name: 'A Doom-Monger', icon: '💀', hp: 6, dmg: 3, failText: 'a Doubt joins your deck', winText: '+2 Vision', fail: (g) => g.addCurse('doubt', 'The Doom-Monger got to you.'), win: vis(2) },
+    frost: { acts: [1, 2], season: 'Winter', name: 'Bitter Frost', icon: '❄️', hp: 0, dmg: 5, failText: '-2 grain', winText: '', fail: lose('grain', 2), win: () => {} },
+    // act 2: the village
+    bandits: { acts: [2], name: 'Bandits on the Road', icon: '🗡️', hp: 7, dmg: 3, failText: '-3 coin', winText: '+3 coin', fail: lose('coin', 3), win: (g) => g.gain('coin', 3) },
+    fire: { acts: [2], name: 'Fire in the Thatch', icon: '🔥', hp: 0, dmg: 6, failText: '-2 timber', winText: '', fail: lose('timber', 2), win: () => {} },
+    children: { acts: [2], name: 'Children in the Workshop', icon: '🧒', hp: 4, dmg: 2, failText: '-1 Grail work', winText: '+2 timber', fail: (g) => { if (g.progress > 0) { g.progress--; g.float('-1 Grail work', 'workshop', '#ff9b8a'); } }, win: (g) => g.gain('timber', 2) },
+    pigs: { acts: [2], name: 'The Pigs Have Escaped', icon: '🐖', hp: 5, dmg: 3, failText: '-3 grain', winText: '+3 grain', fail: lose('grain', 3), win: (g) => g.gain('grain', 3) },
+    conman: { acts: [2], name: 'A Con Man Selling "Shares"', icon: '🎩', hp: 6, dmg: 0, failText: 'a follower runs off with him', winText: '+3 coin', fail: (g) => { if (g.followers.length > 1) { const f = g.followers.pop(); g.say(`${f.name} bought a share and left to "manage the investment".`, 'bad'); g.fx.push({ type: 'leave', id: f.id }); } }, win: (g) => g.gain('coin', 3) },
+    abbot: { acts: [2], name: "The Abbot's Collector", icon: '⛪', hp: 6, dmg: 3, failText: '-2 coin', winText: '+2 coin', fail: lose('coin', 2), win: (g) => g.gain('coin', 2) },
+    // act 3: the office (some only in certain rooms)
+    blame: { acts: [3], name: 'Pettifog Blames You for the Delays', icon: '👉', hp: 6, dmg: 4, failText: "-1 King's patience", winText: '+2 favour', fail: (g) => { g.patience--; g.float("-1 King's patience", 'throne', '#ff9b8a'); }, win: fav(2) },
+    replyall: { acts: [3], name: 'A Reply-All Scroll', icon: '📜', hp: 7, dmg: 3, failText: 'a Paperwork joins your deck', winText: '+3 favour', fail: (g) => g.addCurse('paperwork', 'Everyone replied to all.'), win: fav(3) },
+    icebreaker: { acts: [3], rooms: ['hall', 'garden'], name: 'Mandatory Ice-Breaker', icon: '🧊', hp: 0, dmg: 4, failText: '-1 favour', winText: '', fail: fav(-1), win: () => {} },
+    stool: { acts: [3], rooms: ['openplan'], name: 'Someone Took Your Stool', icon: '🪑', hp: 4, dmg: 3, failText: '-2 favour', winText: '+2 favour', fail: fav(-2), win: fav(2) },
+    mute: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thou Art on Mute', icon: '🔇', hp: 5, dmg: 3, failText: '-6 credit', winText: '+6 credit', fail: cred(-6), win: cred(6) },
+    frozen: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thy Mirror Hath Frozen', icon: '🥶', hp: 0, dmg: 5, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
+    trustfall: { acts: [3], rooms: ['garden'], name: 'Trust Fall', icon: '🤸', hp: 0, dmg: 6, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
+    consultant: { acts: [3], name: 'The Consultant Asks "What Problem Are We Solving?"', icon: '🤔', hp: 7, dmg: 4, failText: '-5 credit', winText: '+5 credit, +1 favour', fail: cred(-5), win: (g) => { cred(5)(g); g.favour++; } },
+  };
+
   // when rival committees show up
-  GP.RIVAL_SCHEDULE = { 1: { 3: 'oldelders' }, 2: { 0: 'tithe', 4: 'gossips' }, 3: { 1: 'riskboard', 2: 'audit', 4: 'brand' } };
+  GP.RIVAL_SCHEDULE = { 1: {}, 2: {}, 3: { 1: 'riskboard', 2: 'audit', 4: 'brand' } };
 })(typeof window !== 'undefined' ? window : globalThis);

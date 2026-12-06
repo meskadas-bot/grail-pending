@@ -58,7 +58,7 @@
 
   const ANCHOR = {
     forest: [830, 270], road: [70, 300], sky: [480, 120], vision: [480, 120], center: [480, 250],
-    boss: [760, 230], village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 170], throne: [870, 230], hut: [250, 270],
+    boss: [480, 215], village: [300, 280], field: [600, 330], workshop: [700, 250], table: [480, 170], throne: [870, 230], hut: [250, 270],
   };
 
   class Renderer {
@@ -95,17 +95,18 @@
     consumeFx() {
       const g = this.g;
       for (const e of g.fx.splice(0)) {
-        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; const n = this.floats.filter((f) => f.at === e.at && f.t < 1).length; this.floats.push({ at: e.at, text: e.text, x: x + this.rand(-14, 14), y: y - n * 22, t: -n * 0.25, color: e.color || '#fff' }); }
+        if (e.type === 'float') { const [x, y] = ANCHOR[e.at] || ANCHOR.center; const busy = this.floats.filter((f) => f.t < 0.6).length; this.floats.push({ at: e.at, text: e.text, x, y, t: -busy * 0.35, color: e.color || '#fff' }); }
         else if (e.type === 'join') { const a = this.actor(e.id, 'peasant', true); a.tx = this.rand(160, 500); a.ty = this.rand(290, 370); a.wait = 0; }
         else if (e.type === 'leave') { const a = this.actors.get(e.id); if (a) { a.leaving = true; a.tx = -40; a.ty = 320; a.wait = 0; } }
         else if (e.type === 'build') this.pop[e.key] = 1;
         else if (e.type === 'mutate' || e.type === 'vision') this.flash = 1;
         else if (e.type === 'herald') this.herald = { x: -30 };
         else if (e.type === 'act') { this.actors.clear(); this.flash = 1; }
-        else if (e.type === 'play' && GP.sfx) GP.sfx('play');
-        else if (e.type === 'hit') this.shake = 0.35;
-        else if (e.type === 'hurt') { this.hurtFlash = 0.5; if (GP.sfx) GP.sfx('bad'); }
-        else if (e.type === 'curse') this.curseFlash = 0.6;
+                else if (e.type === 'hit') this.shake = 0.35;
+        else if (e.type === 'hurt') { this.hurtFlash = 0.5; if (GP.sfx) GP.sfx('hurt'); }
+        else if (e.type === 'drivenoff' && GP.sfx) GP.sfx('drivenoff');
+        else if (e.type === 'bosswin' && GP.sfx) GP.sfx('victory');
+        else if (e.type === 'curse') { this.curseFlash = 0.6; if (GP.sfx) GP.sfx('curse'); }
       }
     }
 
@@ -169,8 +170,10 @@
       for (const f of this.floats) {
         if (f.t < 0) continue;
         ctx.globalAlpha = Math.min(1, 2.2 - f.t);
-        ctx.fillStyle = '#000'; ctx.fillText(f.text, f.x + 1, f.y - f.t * 30 + 1);
-        ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y - f.t * 30);
+        // keep the whole text on screen
+        const hw = ctx.measureText(f.text).width / 2 + 6, x = Math.max(hw, Math.min(W - hw, f.x));
+        ctx.fillStyle = '#000'; ctx.fillText(f.text, x + 1, f.y - f.t * 30 + 1);
+        ctx.fillStyle = f.color; ctx.fillText(f.text, x, f.y - f.t * 30);
       }
       ctx.globalAlpha = 1;
     }
@@ -366,25 +369,6 @@
       ctx.save(); ctx.translate(x + sx, y); ctx.scale(-1, 1);
       ctx.drawImage(spr, -spr.width / 2, -spr.height + Math.sin(this.t * 2) * 2);
       ctx.restore();
-      // name, bar, intent
-      const top = y - spr.height - 54;
-      ctx.textAlign = 'center';
-      ctx.font = "27px 'Jacquarda Bastarda 9', serif";
-      ctx.fillStyle = '#000'; ctx.fillText(b.name, x + 1, top + 1); ctx.fillStyle = '#f6e7c1'; ctx.fillText(b.name, x, top);
-      const bw = 150, pct = Math.max(0, f.hp) / f.maxHp;
-      ctx.fillStyle = '#2a1208'; ctx.fillRect(x - bw / 2 - 2, top + 6, bw + 4, 14);
-      ctx.fillStyle = '#5a1a1a'; ctx.fillRect(x - bw / 2, top + 8, bw, 10);
-      ctx.fillStyle = '#d23b3b'; ctx.fillRect(x - bw / 2, top + 8, bw * pct, 10);
-      ctx.font = "bold 13px Alegreya, Georgia, serif"; ctx.fillStyle = '#fff'; ctx.fillText(`${Math.max(0, f.hp)} / ${f.maxHp}`, x, top + 18);
-      const it = g.intent();
-      const label = it.type === 'attack' ? `⚔ ${it.n}` : it.type === 'curse' ? `+${it.n} ${GP.CARDS[it.key].name}` : it.type === 'drain' ? `-${it.n >= 99 ? 'all' : it.n} ${it.res}` : '📜 change!';
-      ctx.font = "bold 16px Alegreya, Georgia, serif";
-      const w = ctx.measureText(label).width + 20;
-      const iy = top + 26 + Math.sin(this.t * 3) * 2;
-      ctx.fillStyle = it.type === 'attack' ? '#8a1a1a' : it.type === 'curse' ? '#4a2066' : '#6a4a12';
-      ctx.fillRect(x - w / 2, iy, w, 22);
-      ctx.strokeStyle = '#d9b15a'; ctx.lineWidth = 2; ctx.strokeRect(x - w / 2, iy, w, 22);
-      ctx.fillStyle = '#fff3d2'; ctx.fillText(label, x, iy + 16);
     }
 
     drawOffice() {
