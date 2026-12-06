@@ -282,9 +282,11 @@
       let row = chip('❤️', g.resolve, 'resolve', 'resolve' + (g.resolve <= 10 ? ' warn' : ''), 'Resolve: your health. At 0 the dream is over.');
       if (g.guard) row += chip('🛡', g.guard, 'blocking', 'guard', 'Blocks this much harm at the end of the turn');
       if (g.act < 3) {
-        row += chip('🌾', g.res.grain, 'grain', g.res.grain <= g.followers.length ? 'warn' : '', 'Grain. Everyone eats 1 a season.') + chip('🪵', g.res.timber, 'timber');
-        if (g.act === 2 || g.res.coin) row += chip('🪙', g.res.coin, 'coin');
-        row += chip('👥', `${g.followers.length}/${g.capacity()}`, 'followers', '', 'Followers / room in your huts') + chip('💭', g.vision, 'vision');
+        row += chip('🌾', `${g.res.grain}/${GP.CONFIG.granary}`, `grain (eat ${1 + g.followers.length})`, g.res.grain <= g.followers.length ? 'warn' : '', `Grain. Everyone eats 1 a season; run out and you get hurt. The granary holds ${GP.CONFIG.granary}, the rest rots.`);
+        // grain in store is fuel: show what it will add next season, after everyone eats
+        const after = g.res.grain - (1 + g.followers.length) + 3 * (g.buildings.field || 0), next = g.fedPreview(after);
+        row += chip('🕯️', '+' + next, 'energy next season', next ? 'fed' : '', 'Grain powers you. Keep 3 grain after eating: +1 energy every other season. Keep 6: +1 every season. The grain is not used up.');
+        row += chip('👥', g.followers.length, 'followers', '', 'Followers. They eat, but they work on their own.');
         if (g.act === 2) row += chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       } else {
         row += chip('⭐', g.favour, 'favour', g.favour < 2 ? 'warn' : '', 'Favour: spent to refuse changes and on office tricks') + chip('⏳', g.patience, "King's patience", g.patience <= 2 ? 'warn' : '', "At 0 the King cancels the Grail") +
@@ -292,6 +294,16 @@
           chip('⚒️', `${g.progress}/${GP.CONFIG.progressNeeded}`, 'Grail work');
       }
       $('counters').innerHTML = row;
+      // losing resolve should hurt to look at: the heart shakes and the loss pops out big
+      if (this.lastResolve != null && g.resolve < this.lastResolve) {
+        const lost = this.lastResolve - g.resolve, chipEl = document.querySelector('.chip.resolve');
+        chipEl.classList.add('hit');
+        const pop = document.createElement('div'); pop.className = 'hurtpop'; pop.textContent = `-${lost} ❤`;
+        $('game').appendChild(pop); setTimeout(() => pop.remove(), 1600);
+        const last = g.log.slice(-8).reverse().find((l) => / -\d+ resolve\.$/.test(l.text));
+        if (last && !this.modalOpen) this.toast(last.text, true);
+      }
+      this.lastResolve = g.resolve;
       const r = g.road();
       $('goal').innerHTML = `<b>${esc(r.head)}</b> ${r.steps.map((st) => `<span class="step${st.done ? ' done' : ''}${st.now ? ' now' : ''}">${st.done ? '✔' : st.now ? '⚔' : '☐'} ${esc(st.text)}</span>`).join('')}${r.note ? `<i>${esc(r.note)}</i>` : ''}`;
       const who = g.act < 3 ? `${g.founder.name}, ${g.founder.age}` : `${g.heir.name}, ${g.heir.age}`;
@@ -370,20 +382,47 @@
     renderHand() {
       const g = this.g;
       const n = g.hand.length;
-      // new cards in hand: deal them in with a riffle of draw sounds
-      const seen = this.seenHand || new Set(), fresh = g.hand.filter((c) => !seen.has(c.id));
-      this.seenHand = new Set(g.hand.map((c) => c.id));
-      if (fresh.length && !g.pending) fresh.forEach((c, i) => GP.sfx('draw', i, i * 0.075));
+      // The hand is keyed by card id: cards keep their element between refreshes and glide to new spots
+      // (transform only), new ones are dealt in from the draw pile, played ones lift away and fade.
+      const hand = $('hand');
+      const els = new Map([...hand.querySelectorAll('.gcard:not(.leave)')].map((el) => [+el.dataset.id, el]));
       const spread = Math.min(176, 590 / Math.max(1, n - 1));
-      $('hand').innerHTML = g.hand.map((c, i) => {
+      const fresh = [];
+      g.hand.forEach((c, i) => {
         const off = i - (n - 1) / 2;
         const d = GP.CARDS[c.key];
         const tgt = d.target === true && g.agenda[0] ? g.agenda[0].id : d.target === 'rival' && g.rivals()[0] ? g.rivals()[0].id : undefined;
-        const style = `left:${380 + off * spread - 85}px; transform: translateY(${Math.abs(off) * Math.abs(off) * 3}px) rotate(${off * 4}deg); z-index:${10 + i}`;
-        const html = this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt) && g.canFight(c.id), armed: this.armed === c.id, style, cost: g.costOf(c), up: c.up });
-        const k = fresh.indexOf(c);
-        return k >= 0 ? html.replace('class="gcard', `style="--deal:${k * 75}ms" class="dealt gcard`) : html;
-      }).join('');
+        const html = this.cardHTML(c.key, { id: c.id, disabled: g.canPlay(c.id, tgt) && g.canFight(c.id), armed: this.armed === c.id, cost: g.costOf(c), up: c.up });
+        let el = els.get(c.id);
+        if (!el) {
+          const t = document.createElement('div'); t.innerHTML = html.trim(); el = t.firstElementChild;
+          el.classList.add('enter');
+          hand.appendChild(el);
+          fresh.push(el);
+        } else if (el._html !== html) {
+          // same card, new state (cost, disabled, armed): update in place so it never jumps
+          const t = document.createElement('div'); t.innerHTML = html.trim(); const nu = t.firstElementChild;
+          const keep = ['enter', 'focus'].filter((k) => el.classList.contains(k));
+          el.className = nu.className; keep.forEach((k) => el.classList.add(k));
+          el.title = nu.title; el.innerHTML = nu.innerHTML;
+        }
+        el._html = html;
+        els.delete(c.id);
+        el.style.setProperty('--x', `${380 + off * spread - 85}px`);
+        el.style.setProperty('--y', `${Math.abs(off) * Math.abs(off) * 3}px`);
+        el.style.setProperty('--r', `${off * 4}deg`);
+        el.style.zIndex = 10 + i;
+      });
+      // cards that left the hand: lift up and fade, then go
+      for (const el of els.values()) { el.classList.add('leave'); el.style.zIndex = 5; setTimeout(() => el.remove(), 420); }
+      if (fresh.length) {
+        void hand.offsetWidth; // commit the start position before gliding in
+        fresh.forEach((el, k) => {
+          el.style.transitionDelay = `${k * 110}ms`;
+          requestAnimationFrame(() => requestAnimationFrame(() => { el.classList.remove('enter'); setTimeout(() => (el.style.transitionDelay = ''), 700 + k * 110); }));
+          if (!g.pending) GP.sfx('draw', k, k * 0.11);
+        });
+      }
       if (this.focus != null) {
         const f = document.querySelector(`#hand .gcard[data-id="${this.focus}"]`);
         if (f) f.classList.add('focus'); else this.focus = null;
@@ -391,7 +430,8 @@
       const max = g.maxEnergy();
       // energy as candles: lit ones are what you have left this turn
       const word = g.act === 3 ? 'hours' : 'energy';
-      $('energy').innerHTML = `<div class="candles">${Array.from({ length: max }, (_, i) => `<i class="candle${i < g.energy ? ' lit' : ''}"><b></b></i>`).join('')}</div><div class="el"><b>${g.energy}</b>/${max}<br>${word}</div>`;
+      const fed = g.act === 3 ? 0 : g.fed || 0;
+      $('energy').innerHTML = `<div class="candles${max > 4 ? ' many' : ''}">${Array.from({ length: max }, (_, i) => `<i class="candle${i < g.energy ? ' lit' : ''}${i >= max - fed ? ' fed' : ''}"><b></b></i>`).join('')}</div><div class="el"><b>${g.energy}</b>/${max}<br>${word}${fed ? `<br><span class="fedl">+${fed} 🌾</span>` : ''}</div>`;
       $('energy').setAttribute('aria-label', `${g.energy} of ${max} ${word} left`);
       const curses = g.deck.filter((c) => GP.CARDS[c.key].kind === 'curse').length;
       const stack = (n) => Array.from({ length: Math.min(6, Math.ceil(n / 2)) }, (_, i) => `<i style="transform: translate(${-i * 2}px, ${-i * 3}px) rotate(${(i % 2 ? 1 : -1) * i * 0.8}deg)"></i>`).join('');
@@ -501,12 +541,15 @@
       const rarity = (k) => (GP.CARDS[k].tier === 'rare' ? 'rare' : 'common');
       this.showModal(`<h2>${esc(p.title)}</h2><p>${esc(p.text)}</p>
         <div class="pack">${p.options.map((k, i) => `<div class="pslot r-${rarity(k)}" data-slot="${i}"><div class="pinner"><div class="pback"><span>✠</span><em>${rarity(k) === 'rare' ? 'Rare' : 'Common'}</em></div><div class="pfront">${this.cardHTML(k, {})}</div></div></div>`).join('')}</div>
-        <div class="btns"><button id="all">Open all</button><button class="primary" id="ok" disabled>Take them</button></div>`, (m) => {
+        <p class="packhint" hidden>Click a card to leave it out. A thin deck draws its best cards more often.</p>
+        <div class="btns"><button id="all">Open all</button><button class="primary" id="ok" disabled>Keep them</button></div>`, (m) => {
         const slots = [...m.querySelectorAll('.pslot')];
         let n = 0;
-        const done = () => { if (slots.every((x) => x.classList.contains('open'))) { const ok = m.querySelector('#ok'); ok.disabled = false; m.querySelector('#all').hidden = true; } };
+        const ok = m.querySelector('#ok');
+        const label = () => { const k = slots.filter((x) => !x.classList.contains('skip')).length; ok.textContent = k === slots.length ? 'Keep them all' : k ? `Keep ${k}, leave ${slots.length - k}` : 'Keep none'; };
+        const done = () => { if (slots.every((x) => x.classList.contains('open'))) { ok.disabled = false; m.querySelector('#all').hidden = true; m.querySelector('.packhint').hidden = false; label(); } };
         const flip = (el, delay) => {
-          if (el.classList.contains('open')) return;
+          if (el.classList.contains('open')) { if (!ok.disabled) { el.classList.toggle('skip'); GP.sfx('turn'); label(); } return; }
           el.classList.add('open');
           const rare = el.classList.contains('r-rare');
           GP.sfx(rare ? 'rare' : 'flip', n++, delay || 0);
@@ -517,7 +560,7 @@
           el.onpointerenter = () => { if (!el.classList.contains('open') && el.classList.contains('r-rare')) GP.sfx('hover'); };
         });
         m.querySelector('#all').onclick = () => slots.filter((x) => !x.classList.contains('open')).forEach((el, i) => setTimeout(() => flip(el), i * 280));
-        m.querySelector('#ok').onclick = () => { this.modalKey = null; this.closeModal(); g.choose(0); GP.sfx('good'); this.refresh(); };
+        ok.onclick = () => { p.keep = slots.map((x, i) => (x.classList.contains('skip') ? -1 : i)).filter((i) => i >= 0); this.modalKey = null; this.closeModal(); g.choose(0); GP.sfx('good'); this.refresh(); };
       });
     }
 

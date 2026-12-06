@@ -37,7 +37,7 @@
       this.year = 1;
       this.founder = { name: 'Odo the Mad', age: 31 };
       this.heir = null;
-      this.res = { grain: 4, timber: 0, coin: 0 };
+      this.res = { grain: 4 };
       this.vision = 0;
       this.progress = 0;
       this.buildings = { hut: 1, field: 0, workshop: 0 };
@@ -90,9 +90,9 @@
     float(text, at, color) { this.fx.push({ type: 'float', text, at: at || 'center', color }); }
     gain(k, n, at) {
       this.res[k] = Math.max(0, this.res[k] + n);
-      if (n > 0) this.float(`+${n} ${k}`, at || 'center', k === 'coin' ? '#f2c230' : k === 'grain' ? '#e8d27a' : '#c08a52');
+      if (n > 0) this.float(`+${n} ${k}`, at || 'center', '#e8d27a');
     }
-    capacity() { return 3 * this.buildings.hut; }
+    capacity() { return 8; }
     addFollower(type, why) {
       if (this.followers.length >= this.capacity()) return false;
       const name = GP.NAMES[Math.floor(this.rng() * GP.NAMES.length)];
@@ -286,10 +286,23 @@
     pick(arr) { return arr[Math.floor(this.rng() * arr.length)]; }
 
     // ---------- turn flow ----------
-    maxEnergy() { if (this.act === 3) return C().hours + this.bonusHours; return C().energy + (this.act === 2 && this.followers.length >= 5 ? 1 : 0); }
+    maxEnergy() { if (this.act === 3) return C().hours + this.bonusHours; return C().energy + (this.act === 2 && this.followers.length >= 5 ? 1 : 0) + (this.fed || 0); }
+    // Grain in store powers you: every 3 grain is half an energy a season, so 3 grain = +1 energy every other season, 6 = every season.
+    // The grain is not spent; it just has to be there when the season starts (after everyone has eaten).
+    grainHalves() { return this.act === 3 ? 0 : Math.floor(Math.max(0, this.res.grain) / 3); }
+    feedEnergy() {
+      if (this.act === 3) { this.fed = 0; this.halfFed = 0; return; }
+      const half = (this.halfFed || 0) + this.grainHalves();
+      this.fed = Math.min(C().fedMax, Math.floor(half / 2));
+      this.halfFed = Math.min(1, half - this.fed * 2);
+    }
+    // what next season's grain bonus will be if grain stays at n
+    fedPreview(n) { const half = (this.halfFed || 0) + (this.act === 3 ? 0 : Math.floor(Math.max(0, n) / 3)); return Math.min(C().fedMax, Math.floor(half / 2)); }
     startTurn() {
       this.discard.push(...this.hand);
       this.hand = [];
+      this.feedEnergy();
+      if (this.fed) this.float(`+${this.fed} energy from grain`, 'village', '#e8d27a');
       this.energy = this.maxEnergy();
       this.guard = 0;
       this.tf = {};
@@ -449,7 +462,7 @@
       this.say(`${b.name} arrives, ${b.sub}`, 'story');
       if (this.act === 3) { this.agenda = []; }
       // turning up unprepared makes the Elder bolder
-      if (key === 'elder') { const miss = (this.followers.length < C().act1.followers) + (this.vision < C().act1.vision); if (miss) { this.fight.hp += 4 * miss; this.fight.maxHp = this.fight.hp; this.say('You are not ready, and even Dunstan can tell.', 'bad'); } }
+      if (key === 'elder') { const miss = Math.max(0, C().act1.followers - this.followers.length); if (miss) { this.fight.hp += 3 * miss; this.fight.maxHp = this.fight.hp; this.say('You are not ready, and even Dunstan can tell.', 'bad'); } }
       if (key === 'chancellor') { this.addCommittee('lastminute'); this.addCommittee('forms'); }
       this.next = 'turn';
     }
@@ -515,7 +528,7 @@
       if (this.fight) return this.advance();
       this.spawnScheduled(this.actTurn);
       this.rivalSchemes(this.act);
-      if (this.act === 1 && ((this.followers.length >= C().act1.followers && this.vision >= C().act1.vision) || this.actTurn >= C().act1.maxTurns)) {
+      if (this.act === 1 && (this.followers.length >= C().act1.followers || this.actTurn >= C().act1.maxTurns)) {
         this.bossIntro('elder');
         return this.advance();
       }
@@ -546,17 +559,17 @@
         const r = this.zeal ? 0 : this.rng();
         if (r < 0.55) {
           if (f.type === 'craftsman' && this.buildings.workshop && this.rng() < 0.5) { f.doing = 'work on the Grail'; this.addProgress(1); }
-          else if (f.type === 'craftsman') { f.doing = 'fix things'; this.res.coin += 1; }
+          else if (f.type === 'craftsman') { f.doing = 'fix things'; this.res.grain += 1; }
           else if (this.rng() < 0.6) { f.doing = 'farm'; this.res.grain += 2; }
-          else { f.doing = 'chop'; this.res.timber += 1; }
+          else { f.doing = 'chop'; }
         } else if (r < 0.8) f.doing = 'nap';
         else {
           const odd = [
-            ['gamble', () => { if (this.res.coin) { this.res.coin--; this.say(`${f.name} gambled away a coin.`, 'd'); } }],
+            ['gamble', () => { if (this.res.grain) { this.res.grain--; this.say(`${f.name} gambled away a turnip.`, 'd'); } }],
             ['drink', () => { if (this.res.grain > 0) { this.res.grain--; this.say(`${f.name} turned a grain ration into a "drink".`, 'd'); } }],
             ['sing', () => this.say(`${f.name} composed a ballad about the cup. It rhymes "Grail" with "Grail".`, 'd')],
             ['goose', () => this.say(`${f.name} wrestled a goose. Nobody won.`, 'd')],
-            ['stare', () => { if (this.rng() < 0.3) { this.vision++; this.say(`${f.name} stared at the sky and also saw the cup. +1 vision.`, 'good'); } }],
+            ['stare', () => this.say(`${f.name} stared at the sky and also saw the cup.`, 'd')],
           ];
           const [k, fn] = this.pick(odd);
           f.doing = k;
@@ -575,6 +588,12 @@
           this.hurt(3, 'Hunger');
         }
       }
+      // the granary only holds so much; hoarding past it just feeds the rats
+      if (this.res.grain > C().granary) {
+        const rot = this.res.grain - C().granary; this.res.grain = C().granary;
+        this.say(`The granary holds ${C().granary}. ${rot} grain rotted.`, 'd');
+        this.float(`${rot} grain rotted`, 'village', '#c9b07a');
+      }
       this.founder.age = 30 + this.year;
     }
 
@@ -589,7 +608,7 @@
         if (k) opts.push(k);
       }
       const names = { 1: 'A Pilgrim\'s Bundle', 2: 'A Village Pack', 3: 'A Royal Starter Kit' };
-      this.push({ type: 'pack', options: opts, title: names[this.act], text: 'New act, new deck. Open every card: they are all yours.' });
+      this.push({ type: 'pack', options: opts, title: names[this.act], text: 'New act, new deck. Open the cards, then keep the ones you want.' });
     }
     // the last act: carry one habit from each earlier deck (as its office version)
     offerCarry(n, of) {
@@ -630,7 +649,7 @@
       else if (p.type === 'event') { const e = GP.EVENTS.find((x) => x.key === p.key); const o = e.options[i]; this.say(`${e.title}: ${o.label}.`, 'story'); o.go(this); }
       else if (p.type === 'remove') { if (i >= 0) this.removeCard(i); }
       else if (p.type === 'sharpen') { if (i >= 0) this.sharpen(i); }
-      else if (p.type === 'pack') { for (const k of p.options) this.addCard(k, true); this.say(`Opened ${p.title}: ${p.options.map((k) => GP.CARDS[k].name).join(', ')}.`, 'good'); }
+      else if (p.type === 'pack') { const keep = (p.keep || p.options.map((_, j) => j)).map((j) => p.options[j]).filter(Boolean); for (const k of keep) this.addCard(k, true); this.say(`Opened ${p.title}. Kept: ${keep.map((k) => GP.CARDS[k].name).join(', ') || 'nothing'}.`, 'good'); }
       else if (p.type === 'carry') { const k = p.options[i] || p.options[0]; this.addCard(k, true); this.say(`${this.heir.name} brings an old habit to the office: ${GP.CARDS[k].name}.`, 'good'); }
       else if (p.type === 'seizure') { this.choice = p.options[i]; this.enterOffice(); }
       else if (p.type === 'story') {
@@ -647,7 +666,7 @@
       this.actTurn = 0;
       this.year += 10;
       this.founder.age = 30 + this.year;
-      this.res.coin += 2;
+      this.res.grain += 3;
       // a fresh deck for a new act; only grudges follow you
       this.pastDecks[1] = this.deck.filter((c) => GP.CARDS[c.key].kind !== 'curse').map((c) => c.key);
       const keep = this.deck.filter((c) => c.key === 'grudge');
@@ -675,7 +694,7 @@
       this.seized = owned.slice(0, 2).map((c) => c.key);
       const ids = new Set(owned.slice(0, 2).map((c) => c.id));
       this.deck = this.deck.filter((c) => !ids.has(c.id));
-      this.credit = Math.min(45, 20 + 3 * this.vision);
+      this.credit = Math.min(45, 20 + 4 * this.followers.length);
       this.say(`The Crown seized ${this.seized.map((k) => GP.CARDS[k].name).join(' and ')}. Your credit for the Grail drops to ${this.credit}%.`, 'bad');
       this.fx.push({ type: 'seize' });
       this.push({ type: 'seizure', options: ['sign', 'protest', 'hide'], seized: this.seized.slice(), title: 'The Acquisition',
@@ -823,10 +842,9 @@
       const c = C();
       if (this.state === 'ended') return { head: 'The saga is over', steps: [] };
       if (this.act === 1) {
-        const f = this.followers.length, v = Math.min(this.vision, c.act1.vision);
+        const f = this.followers.length;
         return { head: 'To found a village:', steps: [
-          { text: `${f}/${c.act1.followers} followers`, done: f >= c.act1.followers },
-          { text: `${v}/${c.act1.vision} Vision`, done: this.vision >= c.act1.vision },
+          { text: `${Math.min(f, c.act1.followers)}/${c.act1.followers} followers`, done: f >= c.act1.followers },
           { text: 'out-argue Elder Dunstan', done: false, now: this.fight && this.fight.key === 'elder' },
         ], note: this.fight ? '' : `He comes anyway in ${Math.max(0, c.act1.maxTurns - this.actTurn)} season${c.act1.maxTurns - this.actTurn === 1 ? '' : 's'}` };
       }

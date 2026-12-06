@@ -54,9 +54,9 @@ function villageTurn(g) {
     const eat = 1 + g.followers.length - 3 * g.buildings.field;
     let order = VILLAGE_PRIO.slice();
     if (g.res.grain < eat + 1) order = ['windfall', 'forage', 'feast', ...order];
-    if (g.act === 1 && g.vision >= 3) order = order.filter((k) => k !== 'dream' && k !== 'sketch');
-    if (g.act === 2 && !g.buildings.workshop && g.res.timber < 4) order = ['chop', ...order];
-    if (g.act === 2 && !g.buildings.workshop && g.res.coin < 2) order = ['market', 'firewood', ...order];
+    if (g.act === 1 && g.res.grain >= eat + 2) order = ['sermon', 'rant', ...order];
+    if (g.act === 2 && !g.buildings.workshop && g.followers.length < 3) order = ['sermon', 'rant', 'feast', ...order];
+    if (g.resolve < 15) order = ['midnight', 'dream', ...order];
     let played = false;
     for (const k of order) {
       const c = g.hand.find((x) => x.key === k && !g.canPlay(x.id));
@@ -73,6 +73,7 @@ const STRATS = {
   balanced: (cr) => (cr.sev >= 2 || cr.key === 'crest' ? 'refuse' : 'accept'),
   ignore: (cr) => 'ignore',
   random: () => 'ignore',
+  masher: () => 'ignore', // presses anything: uses or fights with random cards
   smart: (cr, g) => (g.patience > GP.CONFIG.meetings - g.meeting + 2 && (g.drift() + cr.sev > 1 || cr.sev >= 2) ? 'refuse' : 'accept'),
 };
 
@@ -99,7 +100,7 @@ function officeTurn(g, strat) {
 function randomTurn(g) {
   for (let i = 0; i < 12; i++) {
     const opts = [];
-    for (const c of g.hand) { if (!g.needsTarget(c.id) && !g.canPlay(c.id)) opts.push(() => g.play(c.id)); for (const cr of g.agenda) if (g.needsTarget(c.id) && !g.canPlay(c.id, cr.id)) opts.push(() => g.play(c.id, cr.id)); }
+    for (const c of g.hand) { if (!g.needsTarget(c.id) && !g.canPlay(c.id)) opts.push(() => g.play(c.id)); if (g.mash && !g.canFight(c.id)) opts.push(() => g.fightWith(c.id)); for (const cr of g.agenda) if (g.needsTarget(c.id) && !g.canPlay(c.id, cr.id)) opts.push(() => g.play(c.id, cr.id)); }
     if (!opts.length) return;
     opts[Math.floor(g.rng() * opts.length)]();
   }
@@ -121,7 +122,7 @@ function run(seed, strat, verbose) {
       continue;
     }
     actTurns[g.act]++;
-    if (strat === 'random') randomTurn(g); else if (g.act < 3) villageTurn(g); else officeTurn(g, strat);
+    if (strat === 'random' || strat === 'masher') { g.mash = strat === 'masher'; randomTurn(g); } else if (g.act < 3) villageTurn(g); else officeTurn(g, strat);
     if (verbose) console.log(`${g.fight ? 'FIGHT ' + g.fight.key + ' hp' + g.fight.hp + ' ' : ''}res ${g.resolve} act ${g.act} t${g.actTurn} y${g.year} grain ${g.res.grain} timber ${g.res.timber} coin ${g.res.coin} fol ${g.followers.length} vis ${g.vision} prog ${g.progress} | credit ${g.credit} fav ${g.favour} pat ${g.patience} muts ${g.muts.map((m) => m.key + m.sev).join(',')}`);
     g.endTurn();
   }

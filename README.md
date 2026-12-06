@@ -2,7 +2,7 @@
 
 A medieval bureaucracy saga, played with cards. A madman dreams of the Holy Grail and gets thrown out of his village. He starts his own, the King steals the idea, and his heir has to finish it inside the Royal Grail Initiative, one meeting at a time.
 
-This is **prototype v0.10**: the whole story as a roguelike deckbuilder (about 25 minutes). The art is procedural pixel art painted in code.
+This is **prototype v0.11**: the whole story as a roguelike deckbuilder (about 25 minutes). The art is procedural pixel art painted in code.
 
 ## Play
 
@@ -28,10 +28,12 @@ Touch controls: tap a card to zoom it so you can read it, tap again to play it. 
 
 Every decision is a card. You draw 5 a turn and spend energy (candles) to play them. The banner at the top always says how to reach the next act.
 
+- **Only three things to count in Acts I and II:** resolve (your health), grain and followers (plus Grail work in Act II). Everyone eats 1 grain a season. Grain left in store after eating powers you: keep 3 and you get +1 energy every other season, keep 6 and it's +1 every season (gold candles). The grain is not used up.
+
 - **Use it or fight with it.** Every turn some **Trouble** turns up (wolves, endless rain, bandits, a Reply-All Scroll, "Thou Art on Mute"). Click a card to use its normal effect, or drag it onto the Trouble to fight: its ⚔ drives the Trouble off for a reward, its 🛡 blocks the blow it strikes at the end of the turn. A card does one or the other, never both. The red strip at the bottom of a card is a Fight button too.
 - **A rival in every act.** Elder Dunstan of Lower Muckford (a moron), the Reeve of Sinisterby (the left-handed village) and Lord Konstantin Betko (posh, corrupt, magnificent hair). Each one schemes every turn, and all of it becomes extra strength when you face him as the act's boss. Drag ⚔ cards onto him to undo his scheming early.
-- **A fresh deck each act.** Each act starts with its own starter deck and a pack of face-down cards: hover to see how rare each one is, click to open it (rares land with a loot-drop chime). In the office you also pick two habits from your old decks.
-- **Act I, The Exile** (6 seasons at most). Gather 3 followers and 4 Vision, then out-argue Elder Dunstan. He comes after 6 seasons anyway, stronger if you are not ready.
+- **A fresh deck each act.** Each act starts with its own starter deck and a pack of face-down cards: hover to see how rare each one is, click to open it (rares land with a loot-drop chime). Once they are open, click any you don't want to leave them out. In the office you also pick two habits from your old decks.
+- **Act I, The Exile** (6 seasons at most). Gather 4 followers, then out-argue Elder Dunstan. He comes after 6 seasons anyway, stronger if you are not ready.
 - **Act II, The Village** (6 seasons at most). Build the Grail Workshop, reach 4 Grail work, beat the Reeve of Sinisterby.
 - **The Acquisition.** The King seizes your two best cards and most of the credit. You answer with a card: sign, protest, or hide the original sketch.
 - **Act III, The Office.** Five meetings, each with one change request and some office Trouble. Each agenda item shows what Nod (accept), Object (refuse) and Working Group (later, bigger) do, and what happens if you ignore it: it passes and the Grail drifts. Rival committees sit here too. Then the Grand Unveiling against Lord Betko.
@@ -39,7 +41,7 @@ Every decision is a card. You draw 5 a turn and spend energy (candles) to play t
 - **Curses, committees, events.** Curses clog your hand and some hurt at the end of a turn. Charter cards seat your own committees, which act every turn. Random events offer choices between seasons and meetings.
 - **Endings.** The True Grail, The Stolen Grail, The Committee Grail (a Wooden Tankard, a Butter Churn, a Horse...), The Shed, or The Dream Fades (resolve runs out).
 
-Music: seventies funk in a General MIDI style for the exile, the village and the bosses, and eighties synth mixed with harpsichord in the office, alternating with the older medieval tunes. M mutes it.
+Music: sleazy seventies funk in a General MIDI style for the exile, the village and the bosses (swung sixteenths, wah-wah guitar, tremolo Rhodes, a sliding bass and a breathy sax), and eighties synth mixed with harpsichord in the office. M mutes it.
 
 Controls: click a card to use it, drag it onto the Trouble, the boss or the rival to fight. Drag answer cards onto agenda items. Keys: 1 to 9 use a card, E ends the turn, C opens the Grail and chronicle drawer, M mutes the music, Esc cancels.
 
@@ -55,7 +57,7 @@ Controls: click a card to use it, drag it onto the Trouble, the boss or the riva
 | `js/ui.js` | HUD, hand, Trouble and rival panels, agenda, packs, chronicle, modals |
 | `js/sfx.js` | Sound effects synthesised live: card draws, plays, fights, pack openings, stingers |
 | `js/main.js` | Boot and animation loop |
-| `js/music.js` | Original loops per situation, synthesised live with Web Audio in an old General MIDI style: funk for acts I and II and bosses, synth for the office, plus the older medieval tunes |
+| `js/music.js` | Original loops per situation, synthesised live with Web Audio in an old General MIDI style: funk for acts I and II and bosses, synth plus the older harpsichord minuet for the office. `GP.Music.render(name, secs)` renders a tune offline for listening tests |
 | `js/mobile.js` | Phones: fullscreen and landscape lock on first touch, the "turn sideways" notice, service worker registration |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installable web app: offline cache (network first, so new versions show straight away), fullscreen landscape launch, home-screen icons |
 | `tools/simtest.js` | Headless balance check: a bot plays many sagas with several office strategies (`node tools/simtest.js 200`) |

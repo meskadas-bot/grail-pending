@@ -5,16 +5,18 @@
   GP.CONFIG = {
     handSize: 5,
     energy: 3,
+    fedMax: 1, // grain adds at most +1 energy a season (3 grain: every other season, 6: every season)
+    granary: 12, // grain above this rots at the end of a season
     hours: 4, // office 'energy' per meeting
     progressNeeded: 8, // Grail work units: bowl, stem, foot, jewels (2 each)
-    act1: { followers: 3, vision: 4, maxTurns: 6 }, // the Elder comes when you are ready, or after 6 seasons
+    act1: { followers: 4, maxTurns: 6 }, // the Elder comes when you are ready, or after 6 seasons
     act2: { progressForKing: 4, maxTurns: 6 },
     meetings: 5,
     rewardEvery: 2, // pick a new card every N turns in acts 1-2
     stolenBelow: 50, // credit below this means the King gets the glory
     driftForgiven: 2, // up to this much drift, it is still recognisably the Grail
     patience: 10,
-    resolve: 36, // your health: bosses, curses and hunger wear it down
+    resolve: 30, // your health: bosses, curses and hunger wear it down
     eventChance: 0.4, // chance of a random event after a season (acts 1-2); the office has one between every meeting
     grudgeChance: 0.5, // chance a refused rival slips a Grudge into your deck
   };
@@ -23,7 +25,7 @@
 
   GP.NAMES = ['Odo', 'Agnes', 'Wat', 'Maud', 'Hob', 'Edith', 'Piers', 'Joan', 'Tib', 'Alys', 'Gib', 'Rose', 'Hamo', 'Cecily', 'Jack', 'Isolde', 'Ralf', 'Mabel'];
 
-  const room = (g) => (g.followers.length < g.capacity() ? null : 'No room. Build a hut.');
+  const room = (g) => (g.followers.length < g.capacity() ? null : 'No room: the camp is full.');
   const has = (k, n) => (g) => (g.res[k] >= n ? null : `Needs ${n} ${k}.`);
   const all = (...fs) => (g, t) => { for (const f of fs) { const r = f(g, t); if (r) return r; } return null; };
   const needCR = (g, t) => (t && t.side == null ? null : 'Drop this on an agenda item.');
@@ -436,30 +438,100 @@
   const cred = (n) => (g) => { g.credit = Math.max(0, Math.min(100, g.credit + n)); g.float(`${n > 0 ? '+' : ''}${n} credit`, 'table', n > 0 ? '#9be07a' : '#ff9b8a'); };
   GP.TROUBLES = {
     // act 1: the exile
-    goat: { acts: [1], name: 'A Goat Eats Your Sketches', icon: '🐐', hp: 3, dmg: 2, failText: '-1 Vision', winText: '+2 grain (goat milk)', fail: vis(-1), win: (g) => g.gain('grain', 2) },
-    wolves: { acts: [1, 2], name: 'Wolves at the Hut', icon: '🐺', hp: 5, dmg: 4, failText: '-2 grain', winText: '+2 grain', fail: lose('grain', 2), win: (g) => g.gain('grain', 2) },
-    hecklers: { acts: [1], name: 'Hecklers from Your Old Village', icon: '🍅', hp: 4, dmg: 3, failText: '-1 Vision', winText: '+1 Vision', fail: vis(-1), win: vis(1) },
-    rain: { acts: [1, 2], name: 'Endless Rain', icon: '🌧️', hp: 0, dmg: 4, failText: '-1 timber', winText: '', fail: lose('timber', 1), win: () => {} },
-    doom: { acts: [1], name: 'A Doom-Monger', icon: '💀', hp: 6, dmg: 3, failText: 'a Doubt joins your deck', winText: '+2 Vision', fail: (g) => g.addCurse('doubt', 'The Doom-Monger got to you.'), win: vis(2) },
-    frost: { acts: [1, 2], season: 'Winter', name: 'Bitter Frost', icon: '❄️', hp: 0, dmg: 5, failText: '-2 grain', winText: '', fail: lose('grain', 2), win: () => {} },
+    goat: { acts: [1], name: 'A Goat Eats Your Sketches', icon: '🐐', hp: 3, dmg: 4, failText: '-1 Vision', winText: '+2 grain (goat milk)', fail: vis(-1), win: (g) => g.gain('grain', 2) },
+    wolves: { acts: [1, 2], name: 'Wolves at the Hut', icon: '🐺', hp: 5, dmg: 6, failText: '-2 grain', winText: '+2 grain', fail: lose('grain', 2), win: (g) => g.gain('grain', 2) },
+    hecklers: { acts: [1], name: 'Hecklers from Your Old Village', icon: '🍅', hp: 4, dmg: 5, failText: '-1 Vision', winText: '+1 Vision', fail: vis(-1), win: vis(1) },
+    rain: { acts: [1, 2], name: 'Endless Rain', icon: '🌧️', hp: 0, dmg: 6, failText: '-1 timber', winText: '', fail: lose('timber', 1), win: () => {} },
+    doom: { acts: [1], name: 'A Doom-Monger', icon: '💀', hp: 6, dmg: 5, failText: 'a Doubt joins your deck', winText: '+2 Vision', fail: (g) => g.addCurse('doubt', 'The Doom-Monger got to you.'), win: vis(2) },
+    frost: { acts: [1, 2], season: 'Winter', name: 'Bitter Frost', icon: '❄️', hp: 0, dmg: 7, failText: '-2 grain', winText: '', fail: lose('grain', 2), win: () => {} },
     // act 2: the village
-    bandits: { acts: [2], name: 'Bandits on the Road', icon: '🗡️', hp: 7, dmg: 3, failText: '-3 coin', winText: '+3 coin', fail: lose('coin', 3), win: (g) => g.gain('coin', 3) },
-    fire: { acts: [2], name: 'Fire in the Thatch', icon: '🔥', hp: 0, dmg: 6, failText: '-2 timber', winText: '', fail: lose('timber', 2), win: () => {} },
-    children: { acts: [2], name: 'Children in the Workshop', icon: '🧒', hp: 4, dmg: 2, failText: '-1 Grail work', winText: '+2 timber', fail: (g) => { if (g.progress > 0) { g.progress--; g.float('-1 Grail work', 'workshop', '#ff9b8a'); } }, win: (g) => g.gain('timber', 2) },
-    pigs: { acts: [2], name: 'The Pigs Have Escaped', icon: '🐖', hp: 5, dmg: 3, failText: '-3 grain', winText: '+3 grain', fail: lose('grain', 3), win: (g) => g.gain('grain', 3) },
+    bandits: { acts: [2], name: 'Bandits on the Road', icon: '🗡️', hp: 7, dmg: 5, failText: '-3 coin', winText: '+3 coin', fail: lose('coin', 3), win: (g) => g.gain('coin', 3) },
+    fire: { acts: [2], name: 'Fire in the Thatch', icon: '🔥', hp: 0, dmg: 8, failText: '-2 timber', winText: '', fail: lose('timber', 2), win: () => {} },
+    children: { acts: [2], name: 'Children in the Workshop', icon: '🧒', hp: 4, dmg: 4, failText: '-1 Grail work', winText: '+2 timber', fail: (g) => { if (g.progress > 0) { g.progress--; g.float('-1 Grail work', 'workshop', '#ff9b8a'); } }, win: (g) => g.gain('timber', 2) },
+    pigs: { acts: [2], name: 'The Pigs Have Escaped', icon: '🐖', hp: 5, dmg: 5, failText: '-3 grain', winText: '+3 grain', fail: lose('grain', 3), win: (g) => g.gain('grain', 3) },
     conman: { acts: [2], name: 'A Con Man Selling "Shares"', icon: '🎩', hp: 6, dmg: 0, failText: 'a follower runs off with him', winText: '+3 coin', fail: (g) => { if (g.followers.length > 1) { const f = g.followers.pop(); g.say(`${f.name} bought a share and left to "manage the investment".`, 'bad'); g.fx.push({ type: 'leave', id: f.id }); } }, win: (g) => g.gain('coin', 3) },
-    abbot: { acts: [2], name: "The Abbot's Collector", icon: '⛪', hp: 6, dmg: 3, failText: '-2 coin', winText: '+2 coin', fail: lose('coin', 2), win: (g) => g.gain('coin', 2) },
+    abbot: { acts: [2], name: "The Abbot's Collector", icon: '⛪', hp: 6, dmg: 5, failText: '-2 coin', winText: '+2 coin', fail: lose('coin', 2), win: (g) => g.gain('coin', 2) },
     // act 3: the office (some only in certain rooms)
-    blame: { acts: [3], name: 'Pettifog Blames You for the Delays', icon: '👉', hp: 6, dmg: 4, failText: "-1 King's patience", winText: '+2 favour', fail: (g) => { g.patience--; g.float("-1 King's patience", 'throne', '#ff9b8a'); }, win: fav(2) },
-    replyall: { acts: [3], name: 'A Reply-All Scroll', icon: '📜', hp: 7, dmg: 3, failText: 'a Paperwork joins your deck', winText: '+3 favour', fail: (g) => g.addCurse('paperwork', 'Everyone replied to all.'), win: fav(3) },
-    icebreaker: { acts: [3], rooms: ['hall', 'garden'], name: 'Mandatory Ice-Breaker', icon: '🧊', hp: 0, dmg: 4, failText: '-1 favour', winText: '', fail: fav(-1), win: () => {} },
-    stool: { acts: [3], rooms: ['openplan'], name: 'Someone Took Your Stool', icon: '🪑', hp: 4, dmg: 3, failText: '-2 favour', winText: '+2 favour', fail: fav(-2), win: fav(2) },
-    mute: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thou Art on Mute', icon: '🔇', hp: 5, dmg: 3, failText: '-6 credit', winText: '+6 credit', fail: cred(-6), win: cred(6) },
-    frozen: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thy Mirror Hath Frozen', icon: '🥶', hp: 0, dmg: 5, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
-    trustfall: { acts: [3], rooms: ['garden'], name: 'Trust Fall', icon: '🤸', hp: 0, dmg: 6, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
-    consultant: { acts: [3], name: 'The Consultant Asks "What Problem Are We Solving?"', icon: '🤔', hp: 7, dmg: 4, failText: '-5 credit', winText: '+5 credit, +1 favour', fail: cred(-5), win: (g) => { cred(5)(g); g.favour++; } },
+    blame: { acts: [3], name: 'Pettifog Blames You for the Delays', icon: '👉', hp: 6, dmg: 5, failText: "-1 King's patience", winText: '+2 favour', fail: (g) => { g.patience--; g.float("-1 King's patience", 'throne', '#ff9b8a'); }, win: fav(2) },
+    replyall: { acts: [3], name: 'A Reply-All Scroll', icon: '📜', hp: 7, dmg: 4, failText: 'a Paperwork joins your deck', winText: '+3 favour', fail: (g) => g.addCurse('paperwork', 'Everyone replied to all.'), win: fav(3) },
+    icebreaker: { acts: [3], rooms: ['hall', 'garden'], name: 'Mandatory Ice-Breaker', icon: '🧊', hp: 0, dmg: 5, failText: '-1 favour', winText: '', fail: fav(-1), win: () => {} },
+    stool: { acts: [3], rooms: ['openplan'], name: 'Someone Took Your Stool', icon: '🪑', hp: 4, dmg: 4, failText: '-2 favour', winText: '+2 favour', fail: fav(-2), win: fav(2) },
+    mute: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thou Art on Mute', icon: '🔇', hp: 5, dmg: 4, failText: '-6 credit', winText: '+6 credit', fail: cred(-6), win: cred(6) },
+    frozen: { acts: [3], rooms: ['scry', 'hybrid'], name: 'Thy Mirror Hath Frozen', icon: '🥶', hp: 0, dmg: 6, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
+    trustfall: { acts: [3], rooms: ['garden'], name: 'Trust Fall', icon: '🤸', hp: 0, dmg: 7, failText: '-2 favour', winText: '', fail: fav(-2), win: () => {} },
+    consultant: { acts: [3], name: 'The Consultant Asks "What Problem Are We Solving?"', icon: '🤔', hp: 7, dmg: 5, failText: '-5 credit', winText: '+5 credit, +1 favour', fail: cred(-5), win: (g) => { cred(5)(g); g.favour++; } },
   };
 
   // when rival committees show up
   GP.RIVAL_SCHEDULE = { 1: {}, 2: {}, 3: { 1: 'riskboard', 2: 'audit', 4: 'brand' } };
+
+  // ---------- v0.11: the stripped-down economy ----------
+  // Acts I and II have only three things to count: grain (everyone eats), followers (the Act I goal) and Grail work (the Act II goal).
+  // Timber, coin and Vision are gone. These definitions replace the older ones above.
+  (function () {
+    const C = GP.CARDS;
+    const grain = (n) => (g) => (g.res.grain >= n ? null : `Needs ${n} grain.`);
+    const shop = (g) => (g.buildings.workshop ? null : 'Needs the Grail Workshop.');
+    const set = (k, o) => { C[k] = Object.assign({}, C[k], o); };
+    set('forage', { text: '+3 grain. +1 more per field.', play: (g) => g.gain('grain', 3 + (g.buildings.field || 0), 'forest') });
+    set('chop', { text: 'Draw 1. +1 grain.', flavour: 'Firewood for the stew. The stew is mostly firewood.', play: (g) => { g.drawCards(1); g.gain('grain', 1, 'forest'); } });
+    set('rant', { text: '-2 grain: a follower joins (they are hungry).', req: grain(2), play: (g) => { g.gain('grain', -2); g.addFollower('peasant', 'was strangely convinced.'); } });
+    set('dream', { text: '+3 resolve. Draw 1.', play: (g) => { g.heal(3); g.drawCards(1); } });
+    set('sermon', { text: '-3 grain: two followers join.', req: grain(3), play: (g) => { g.gain('grain', -3); g.addFollower('peasant', 'stepped into the mud with you.'); g.addFollower('peasant', 'brought a friend.'); } });
+    set('sketch', { text: 'Draw 2.', play: (g) => g.drawCards(2) });
+    set('windfall', { text: '+4 grain. Exhaust.', play: (g) => g.gain('grain', 4, 'forest') });
+    set('midnight', { text: '+5 resolve. Draw 1. Exhaust.', play: (g) => { g.heal(5); g.drawCards(1); } });
+    set('buildField', { text: 'A field: +3 grain every season. Exhaust.', exhaust: true, req: null, play: (g) => g.build('field') });
+    set('buildWorkshop', { text: 'Needs 3 followers. Unlocks Grail work. Adds 2 Hammer at It. Exhaust.', req: (g) => (g.followers.length >= 3 ? null : 'Needs 3 followers to build it.'), play: (g) => { g.build('workshop'); g.addCard('hammer'); g.addCard('hammer'); } });
+    set('hammer', { text: '+1 Grail work.', req: shop, play: (g) => g.addProgress(1) });
+    set('masterwork', { text: '+2 Grail work.', req: shop, play: (g) => g.addProgress(2) });
+    set('market', { icon: '🧺', text: '+1 grain per follower (up to 5).', flavour: 'Swapping turnips with people who also grow turnips.', play: (g) => g.gain('grain', Math.max(1, Math.min(5, g.followers.length)), 'village') });
+    set('craftsman', { text: '-3 grain: a craftsman joins. Craftsmen add Grail work by themselves.', req: all(room, grain(3)), play: (g) => { g.gain('grain', -3); g.addFollower('craftsman', 'brought their own hammer.'); } });
+    set('pilgrimage', { text: 'A follower joins. +2 resolve.', req: room, play: (g) => { g.addFollower('peasant', 'walked back from the pilgrimage with you.'); g.heal(2); } });
+    set('crowd', { text: 'For each other card played this turn: +2 grain.', play: (g) => { const n = (g.tf.count || 1) - 1; if (!n) return g.float('Nobody is whipped up yet.', 'center'); if (g.act === 3) { g.favour += n; g.credit = Math.min(100, g.credit + 2 * n); g.float(`+${n} favour, +${2 * n} credit`, 'table'); } else g.gain('grain', 2 * n, 'village'); } });
+    set('alchemy', { text: 'Exhaust every curse in your hand. Each one: +3 resolve, draw 1.', play: (g) => { const cs = g.hand.filter((c) => C[c.key].kind === 'curse'); if (!cs.length) return g.float('No curses in hand. Wasted wisdom.', 'center'); for (const c of cs) { g.hand = g.hand.filter((x) => x !== c); g.deck = g.deck.filter((x) => x !== c); g.exhausted.push(c); } const n = cs.length; g.heal(3 * n); if (g.act === 3) g.favour += 2 * n; g.say(`Lessons learned from ${n} mistake${n > 1 ? 's' : ''}.`, 'good'); g.drawCards(n); } });
+    set('debt', { text: 'Pay 2 grain to clear it. End of turn in hand: -1 grain, -1 resolve.', req: (g) => (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : grain(2)(g)), play: (g) => { if (g.act === 3) g.favour -= 2; else g.res.grain -= 2; g.float('Debt paid', 'center', '#9be07a'); }, endInHand: (g) => { if (g.res.grain) g.res.grain--; g.hurt(1, 'Debt'); } });
+    set('bet', { text: 'Toss a turnip: +6 grain, or a Hangover joins your deck.', play: (g) => { if (g.rng() < 0.5) { g.gain('grain', 6, 'village'); g.say('The bet paid off!', 'good'); } else g.addCurse('hangover', 'You lost the bet, then drank about it.'); } });
+    set('moonshine', { text: '-2 grain: +6 resolve. A Hangover joins your deck.', play: (g) => { g.gain('grain', -2); g.heal(6); g.addCurse('hangover'); } });
+    set('borrow', { text: '+6 grain. A Debt joins your deck.', play: (g) => { g.gain('grain', 6, 'village'); g.addCurse('debt'); } });
+    set('burn', { text: 'Lose a field: +7 resolve. Exhaust.', play: (g) => { g.buildings.field--; g.heal(7); } });
+    // committees that used the old resources
+    Object.assign(GP.COMMITTEES.dreamers, { text: 'Each turn: +1 resolve, and +3 🛡 against Trouble or a boss.', end: (g) => { if (g.act < 3) g.heal(1); } });
+    Object.assign(GP.COMMITTEES.mill, { text: 'Each turn: every field makes +2 more grain.', end: (g) => { g.res.grain += 2 * g.buildings.field; } });
+    Object.assign(GP.COMMITTEES.pr, { text: 'Each meeting: +4 credit.', end: (g) => { if (g.act === 3) { g.credit = Math.min(100, g.credit + 4); g.float('+4 credit', 'table'); } } });
+    // events
+    const ev = (k) => GP.EVENTS.find((e) => e.key === k);
+    Object.assign(ev('monk').options[2], { text: '+4 grain. Gain a Grudge.', go: (g) => { g.gain('grain', 4); g.addCurse('grudge', 'The monk prays against you, specifically.'); } });
+    Object.assign(ev('geese').options[1], { text: '-3 grain. The geese respect you: a goose joins as a follower.', go: (g) => { g.res.grain -= 3; g.addFollower('peasant', 'is technically a goose.'); } });
+    Object.assign(ev('relic').options[0], { label: 'Buy one (3 grain)', req: grain(3), go: (g) => { g.res.grain -= 3; if (g.rng() < 0.7) g.addCard('midnight'); else g.addCurse('doubt', 'It was a turnip.'); } });
+    Object.assign(ev('storm').options[0], { text: '-3 grain.', req: grain(3), go: (g) => { g.res.grain -= 3; } });
+    Object.assign(ev('storm').options[1], { text: '-6 resolve. Someone is impressed: a follower joins.', go: (g) => { g.hurt(6, 'the storm'); g.addFollower('peasant', 'saw you shouting at the sky and approved.'); } });
+    Object.assign(ev('witch').options[0], { label: 'Lift a curse (2 grain)', req: (g) => (g.res.grain >= 2 ? (g.deck.some((c) => C[c.key].kind === 'curse') ? null : 'You have no curses.') : 'Needs 2 grain.'), go: (g) => { g.res.grain -= 2; g.removeCurse(); } });
+    // Trouble that used the old resources
+    const T = GP.TROUBLES, lose = (n) => (g) => { const l = Math.min(g.res.grain, n); if (l) { g.res.grain -= l; g.float(`-${l} grain`, 'center', '#ff9b8a'); } };
+    const leave = (g) => { if (g.followers.length) { const f = g.followers.pop(); g.say(`${f.name} left with them.`, 'bad'); g.fx.push({ type: 'leave', id: f.id }); } };
+    Object.assign(T.goat, { failText: '-2 grain', fail: lose(2) });
+    Object.assign(T.hecklers, { failText: 'a follower leaves', winText: '+3 resolve', fail: leave, win: (g) => g.heal(3) });
+    Object.assign(T.rain, { failText: '-2 grain', fail: lose(2) });
+    Object.assign(T.doom, { winText: '+4 resolve', win: (g) => g.heal(4) });
+    Object.assign(T.bandits, { failText: '-4 grain', winText: '+4 grain', fail: lose(4), win: (g) => g.gain('grain', 4) });
+    Object.assign(T.fire, { failText: '-1 Grail work', fail: (g) => { if (g.progress > 0) { g.progress--; g.float('-1 Grail work', 'workshop', '#ff9b8a'); } } });
+    Object.assign(T.children, { winText: '+2 grain', win: (g) => g.gain('grain', 2) });
+    Object.assign(T.conman, { winText: '+4 grain', fail: leave, win: (g) => g.gain('grain', 4) });
+    Object.assign(T.abbot, { failText: '-3 grain', winText: '+3 grain', fail: lose(3), win: (g) => g.gain('grain', 3) });
+    // the Reeve of Sinisterby takes grain, not coin
+    GP.BOSSES.collector.intents[0] = { type: 'drain', res: 'grain', n: 4, text: 'Charges a left-hand toll' };
+    // pools: no more huts or firewood
+    for (const a of [1, 2]) GP.REWARD_POOL[a] = GP.REWARD_POOL[a].filter((k) => k !== 'buildHut' && k !== 'firewood');
+    GP.STARTER.village2 = ['forage', 'forage', 'chop', 'market', 'rant', 'buildWorkshop', 'buildField'];
+    // leftovers that still spoke of coin, timber or Vision
+    set('midnight', { name: 'Midnight Revelation' });
+    ev('relic').options[0].text = 'Gain the rare card Midnight Revelation. Probably.';
+    set('defund', { req: (g, t) => needRival(g, t) || (g.act === 3 ? (g.favour >= 2 ? null : 'Needs 2 favour.') : grain(2)(g)), play: (g, t) => { if (g.act === 3) g.favour -= 2; else g.res.grain -= 2; g.hitCommittee(t, 8); } });
+    delete C.buildHut; delete C.firewood;
+    GP.COMMITTEES.tithe.text = 'Each turn: -3 grain.';
+    GP.COMMITTEES.tithe.end = (g) => lose(3)(g);
+    const jk = GP.BOSSES.collector.jokes; jk[jk.indexOf('Their smiths poached your timber, left-handedly.')] = 'Their reapers poached your grain, left-handedly.';
+    for (const k of Object.keys(C)) if (C[k].charter) { const cm = GP.COMMITTEES[C[k].charter]; C[k] = Object.assign({}, C[k], { text: 'Seat the ' + cm.name + '. ' + cm.text }); }
+  })();
 })(typeof window !== 'undefined' ? window : globalThis);
